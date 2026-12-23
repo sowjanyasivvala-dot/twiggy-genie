@@ -160,6 +160,7 @@ vite.config.ts.timestamp-*
 /.next/
 /out/
 /build
+/src/generated/prisma
 .DS_Store
 *.pem
 .vercel
