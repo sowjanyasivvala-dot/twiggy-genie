@@ -1,2 +1,57 @@
-# twiggy-genie
-Twiggy Genie is a safety-first, AI-powered food ordering platform built with Agentic AI, Model Context Protocol (MCP), intelligent dietary validation, conversational commerce, and real-time order management for the India AI Open competition.
+# Twiggy Genie
+
+### Your cravings. Your rules. One conversation.
+
+An AI-powered conversational food ordering platform built for the India AI Open competition.
+
+## Overview
+
+Twiggy Genie enables users to discover restaurants, find suitable meals, manage their cart and place orders through natural-language conversations.
+
+The platform uses Agentic AI and Model Context Protocol (MCP) to connect AI assistants with real commerce tools while enforcing dietary preferences, allergen constraints and budget limits.
+
+## Key Features
+
+- Intelligent conversational food ordering
+- MCP-powered tool integration
+- Restaurant and menu discovery
+- Dietary and allergen validation
+- Budget-aware recommendations
+- Smart cart management
+- Human-confirmed order placement
+- Order tracking
+- External AI client compatibility
+- Agent evaluation and testing
+
+## Technology Stack
+
+- Next.js
+- TypeScript
+- Tailwind CSS
+- Gemini API
+- Model Context Protocol
+- PostgreSQL
+- Supabase
+- Prisma
+- Vitest
+- Vercel
+
+## Architecture
+
+The AI agent interacts with commerce services through standardized MCP tools. Backend validation enforces business rules independently of AI-generated responses.
+
+## Project Status
+
+Under active development for the India AI Open competition.
+
+## Getting Started
+
+Setup instructions will be added as implementation progresses.
+
+## Team
+
+Add team member names and roles here.
+
+---
+
+Built for India AI Open.
