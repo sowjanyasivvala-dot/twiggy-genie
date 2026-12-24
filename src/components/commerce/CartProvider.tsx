@@ -54,6 +54,10 @@ interface CartContextValue {
   submittingOrder: boolean;
   cartError: string | null;
   lastOrder: OrderView | null;
+  isCartOpen: boolean;
+  openCart: () => void;
+  closeCart: () => void;
+  rotateSession: () => string;
   addToCart: (dishId: string, quantity?: number) => Promise<boolean>;
   updateQuantity: (dishId: string, quantity: number) => Promise<boolean>;
   removeItem: (dishId: string) => Promise<boolean>;
@@ -77,6 +81,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [submittingOrder, setSubmittingOrder] = useState<boolean>(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [lastOrder, setLastOrder] = useState<OrderView | null>(null);
+  const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>("");
 
   const refreshCart = useCallback(async (activeSessionId: string) => {
@@ -373,6 +378,19 @@ export function CartProvider({ children }: { children: ReactNode }) {
       submittingOrder,
       cartError,
       lastOrder,
+      isCartOpen,
+      openCart: () => setIsCartOpen(true),
+      closeCart: () => setIsCartOpen(false),
+      rotateSession: () => {
+        const nextSession = createClientSessionId();
+        window.localStorage.setItem(SESSION_STORAGE_KEY, nextSession);
+        setSessionId(nextSession);
+        setCart({ ...EMPTY_CART, sessionId: nextSession });
+        setLastOrder(null);
+        setCartError(null);
+        setCheckoutIdempotencyKey(createIdempotencyKey());
+        return nextSession;
+      },
       addToCart,
       updateQuantity,
       removeItem,
@@ -403,6 +421,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       submittingOrder,
       cartError,
       lastOrder,
+      isCartOpen,
       addToCart,
       updateQuantity,
       removeItem,

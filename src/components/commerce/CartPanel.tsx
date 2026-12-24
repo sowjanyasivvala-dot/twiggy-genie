@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import {
   AlertCircle,
@@ -127,7 +128,7 @@ export function CartPanel() {
 
           <div className="mt-3 flex items-center gap-1.5 text-xs text-emerald-900">
             <Clock className="h-3.5 w-3.5" />
-            <span>Estimated ETA: {lastOrder.estimatedEtaMinutes} mins</span>
+            <span>Simulated ETA: {lastOrder.estimatedEtaMinutes} mins</span>
           </div>
 
           <ul className="mt-3 space-y-1.5 border-t border-emerald-200/80 pt-3 text-xs text-emerald-950">
@@ -149,22 +150,28 @@ export function CartPanel() {
             <span>₹{lastOrder.total}</span>
           </div>
 
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Link
+              href={`/orders/${encodeURIComponent(lastOrder.id)}`}
+              className="inline-flex flex-1 items-center justify-center rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+            >
+              Track Order
+            </Link>
             <button
               type="button"
               disabled={refreshingOrder}
               onClick={() => void handleRefreshOrder()}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${refreshingOrder ? "animate-spin" : ""}`}
               />
-              Refresh Status
+              Refresh
             </button>
             <button
               type="button"
               onClick={dismissLastOrder}
-              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+              className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50"
             >
               New Order
             </button>

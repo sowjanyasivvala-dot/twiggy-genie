@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Bot,
@@ -11,10 +12,12 @@ import {
   MapPin,
   Minus,
   Plus,
+  RotateCcw,
   Send,
   ShoppingBag,
   Sparkles,
   Star,
+  Store,
   User,
 } from "lucide-react";
 import { useCart } from "@/components/commerce/CartProvider";
@@ -28,6 +31,16 @@ const SUGGESTED_PROMPTS = [
   "Show my cart.",
 ] as const;
 
+const DIET_OPTIONS = [
+  { value: "", label: "Any Diet" },
+  { value: "veg", label: "Vegetarian" },
+  { value: "jain", label: "Jain" },
+  { value: "egg", label: "Eggetarian" },
+  { value: "nonveg", label: "Non-veg" },
+] as const;
+
+const ALLERGEN_OPTIONS = ["peanut", "dairy", "gluten", "shellfish"] as const;
+
 interface ChatMessageEntry {
   id: string;
   role: "user" | "assistant";
@@ -36,7 +49,13 @@ interface ChatMessageEntry {
   isError?: boolean;
 }
 
-export function AgentChat() {
+const WELCOME_MESSAGE: ChatMessageEntry = {
+  id: "welcome",
+  role: "assistant",
+  text: "Hi! I am Twiggy Genie. Tell me what you are craving, set your dietary or budget preferences above, or ask me to manage your cart and place an order.",
+};
+
+export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
   const {
     sessionId,
     addToCart,
@@ -45,25 +64,141 @@ export function AgentChat() {
     mutatingDishId,
     syncCart,
     syncOrder,
+    rotateSession,
   } = useCart();
 
-  const [messages, setMessages] = useState<ChatMessageEntry[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      text: "Hi! I am Twiggy Genie. Ask me for dish recommendations, restaurant menus, or tell me what to add to your cart.",
-    },
-  ]);
+  const cleanInitial = initialQuery.trim();
+  const [messages, setMessages] = useState<ChatMessageEntry[]>(() =>
+    cleanInitial
+      ? [
+          WELCOME_MESSAGE,
+          { id: "user_init", role: "user", text: cleanInitial },
+        ]
+      : [WELCOME_MESSAGE]
+  );
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState(() => Boolean(cleanInitial));
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [diet, setDiet] = useState<"" | "veg" | "egg" | "nonveg" | "jain">("");
+  const [maxBudget, setMaxBudget] = useState<string>("");
+  const [excludedAllergens, setExcludedAllergens] = useState<string[]>([]);
+
   const nextIdRef = useRef(1);
+  const autoSentRef = useRef(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   function createEntryId(prefix: string): string {
     const id = nextIdRef.current;
     nextIdRef.current += 1;
     return `${prefix}_${id}`;
   }
+
+  function buildProfilePayload() {
+    const parsedBudget = Number(maxBudget);
+    const hasBudget =
+      maxBudget.trim() !== "" &&
+      Number.isInteger(parsedBudget) &&
+      parsedBudget > 0;
+
+    if (!diet && excludedAllergens.length === 0 && !hasBudget) {
+      return undefined;
+    }
+
+    return {
+      ...(diet ? { diet } : {}),
+      ...(excludedAllergens.length > 0 ? { allergens: excludedAllergens } : {}),
+      ...(hasBudget ? { maxBudget: parsedBudget } : {}),
+    };
+  }
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, sending]);
+
+  useEffect(() => {
+    if (!cleanInitial || !sessionId || autoSentRef.current) {
+      return;
+    }
+    autoSentRef.current = true;
+    let cancelled = false;
+
+    async function runInitialPrompt() {
+      try {
+        const response = await fetch("/api/agent/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            message: cleanInitial,
+          }),
+        });
+        const data = (await response.json()) as
+          | AgentChatResponse
+          | { error?: string };
+
+        if (cancelled) return;
+        if (!("assistantMessage" in data)) {
+          const errMsg =
+            "error" in data && typeof data.error === "string"
+              ? data.error
+              : "Unable to reach Twiggy Genie right now.";
+          setErrorBanner(errMsg);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: "err_init",
+              role: "assistant",
+              text: errMsg,
+              isError: true,
+            },
+          ]);
+          return;
+        }
+
+        if (data.actionResult?.cart) syncCart(data.actionResult.cart);
+        if (
+          data.actionResult?.order &&
+          data.requestedAction === "place_order"
+        ) {
+          syncOrder(data.actionResult.order);
+        }
+        if (!response.ok && data.error) {
+          setErrorBanner(data.error.message);
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: "bot_init",
+            role: "assistant",
+            text: data.assistantMessage,
+            response: data,
+            isError: Boolean(data.error),
+          },
+        ]);
+      } catch {
+        if (!cancelled) {
+          const msg =
+            "Network error while contacting Twiggy Genie. Please try again.";
+          setErrorBanner(msg);
+          setMessages((prev) => [
+            ...prev,
+            { id: "net_init", role: "assistant", text: msg, isError: true },
+          ]);
+        }
+      } finally {
+        if (!cancelled) {
+          setSending(false);
+        }
+      }
+    }
+
+    void runInitialPrompt();
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanInitial, sessionId, syncCart, syncOrder]);
 
   async function sendMessage(text: string, confirmOrder = false) {
     const trimmed = text.trim();
@@ -85,6 +220,7 @@ export function AgentChat() {
     setErrorBanner(null);
 
     try {
+      const profile = buildProfilePayload();
       const response = await fetch("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -92,6 +228,7 @@ export function AgentChat() {
           sessionId,
           message: trimmed,
           ...(confirmOrder ? { confirmOrder: true } : {}),
+          ...(profile ? { profile } : {}),
         }),
       });
 
@@ -161,47 +298,148 @@ export function AgentChat() {
     void sendMessage(input);
   }
 
+  function handleNewConversation() {
+    rotateSession();
+    setMessages([WELCOME_MESSAGE]);
+    setErrorBanner(null);
+    setInput("");
+  }
+
+  function toggleAllergen(allergen: string) {
+    setExcludedAllergens((prev) =>
+      prev.includes(allergen)
+        ? prev.filter((item) => item !== allergen)
+        : [...prev, allergen]
+    );
+  }
+
   return (
     <section
       aria-label="Twiggy Genie AI Chat Assistant"
       className="space-y-4"
     >
-      <div className="rounded-2xl border border-neutral-200 bg-white shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-5 py-4">
+      <div className="overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+        {/* Chat Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-gradient-to-r from-orange-50/80 to-white px-5 py-4 dark:border-neutral-800 dark:from-neutral-900 dark:to-neutral-900">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-500 text-white">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500 text-white shadow-2xs">
               <Bot className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-semibold text-neutral-950">
+              <h2 className="text-sm font-bold text-neutral-950 dark:text-white">
                 Twiggy Genie Assistant
               </h2>
-              <p className="text-xs text-neutral-500">
-                Powered by Gemini function calling &amp; verified catalog tools
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Gemini AI &middot; Guardrailed MCP tools &middot; Live DB prices
               </p>
             </div>
           </div>
 
-          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-medium text-orange-700">
-            <Sparkles className="h-3 w-3" />
-            Multi-turn Memory
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-medium text-orange-700 sm:inline-flex dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-300">
+              <Sparkles className="h-3 w-3" />
+              Multi-turn Memory
+            </span>
+
+            <button
+              type="button"
+              onClick={handleNewConversation}
+              disabled={sending}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:border-orange-300 hover:text-orange-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              New Conversation
+            </button>
+          </div>
+        </div>
+
+        {/* Dietary & Budget Controls */}
+        <div className="flex flex-wrap items-center gap-3 border-b border-neutral-100 bg-neutral-50/70 px-5 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-950/40">
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="agent-diet-select"
+              className="font-semibold text-neutral-700 dark:text-neutral-300"
+            >
+              Diet:
+            </label>
+            <select
+              id="agent-diet-select"
+              value={diet}
+              onChange={(e) =>
+                setDiet(
+                  e.target.value as "" | "veg" | "egg" | "nonveg" | "jain"
+                )
+              }
+              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 focus:border-orange-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+            >
+              {DIET_OPTIONS.map((opt) => (
+                <option key={opt.value || "any"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="agent-budget-input"
+              className="font-semibold text-neutral-700 dark:text-neutral-300"
+            >
+              Max ₹:
+            </label>
+            <input
+              id="agent-budget-input"
+              type="number"
+              min={50}
+              max={10000}
+              step={10}
+              value={maxBudget}
+              onChange={(e) => setMaxBudget(e.target.value)}
+              placeholder="e.g. 250"
+              className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 focus:border-orange-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+              Avoid:
+            </span>
+            {ALLERGEN_OPTIONS.map((allergen) => {
+              const active = excludedAllergens.includes(allergen);
+              return (
+                <button
+                  key={allergen}
+                  type="button"
+                  onClick={() => toggleAllergen(allergen)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                    active
+                      ? "border-orange-500 bg-orange-500 text-white"
+                      : "border-neutral-200 bg-white text-neutral-600 hover:border-orange-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+                  }`}
+                >
+                  {allergen}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {errorBanner && (
           <div
             role="alert"
-            className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <span>{errorBanner}</span>
           </div>
         )}
 
+        {/* Messages */}
         <div className="max-h-[540px] space-y-4 overflow-y-auto p-5">
           {messages.map((entry) => {
             const isUser = entry.role === "user";
             const resp = entry.response;
+            const restaurants = resp?.actionResult?.restaurants ?? [];
 
             return (
               <div
@@ -209,7 +447,7 @@ export function AgentChat() {
                 className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
               >
                 {!isUser && (
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-600">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-600 dark:bg-orange-950 dark:text-orange-300">
                     <Bot className="h-4 w-4" />
                   </span>
                 )}
@@ -222,8 +460,8 @@ export function AgentChat() {
                       isUser
                         ? "bg-orange-500 text-white"
                         : entry.isError
-                          ? "border border-rose-200 bg-rose-50 text-rose-900"
-                          : "border border-neutral-200 bg-neutral-50 text-neutral-900"
+                          ? "border border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+                          : "border border-neutral-200 bg-neutral-50 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-800/70 dark:text-neutral-100"
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{entry.text}</p>
@@ -232,7 +470,7 @@ export function AgentChat() {
                   {resp?.actionResult?.status === "ok" &&
                     resp.actionResult.cart &&
                     resp.requestedAction !== "place_order" && (
-                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900">
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
                         <ShoppingBag className="h-3.5 w-3.5 text-emerald-700" />
                         <span>
                           Cart updated: {resp.actionResult.cart.itemCount}{" "}
@@ -246,12 +484,12 @@ export function AgentChat() {
 
                   {resp?.requiresConfirmation &&
                     resp.actionResult?.orderPreview && (
-                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-xs text-amber-950">
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100">
                         <p className="font-semibold">
                           Confirm Your Order (₹
                           {resp.actionResult.orderPreview.total})
                         </p>
-                        <ul className="mt-2 space-y-1 text-amber-900">
+                        <ul className="mt-2 space-y-1">
                           {resp.actionResult.orderPreview.items.map((item) => (
                             <li
                               key={item.dishId}
@@ -282,7 +520,7 @@ export function AgentChat() {
                     )}
 
                   {resp?.actionResult?.order && (
-                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-left text-xs text-emerald-950">
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-left text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold">
                           Order {resp.actionResult.order.id}
@@ -291,13 +529,56 @@ export function AgentChat() {
                           {resp.actionResult.order.status.replace(/_/g, " ")}
                         </span>
                       </div>
-                      <p className="mt-1 text-emerald-900">
-                        Total: ₹{resp.actionResult.order.total} · ETA:{" "}
+                      <p className="mt-1">
+                        Total: ₹{resp.actionResult.order.total} · Simulated ETA:{" "}
                         {resp.actionResult.order.estimatedEtaMinutes} mins
                       </p>
+                      <Link
+                        href={`/orders/${encodeURIComponent(resp.actionResult.order.id)}`}
+                        className="mt-2 inline-block font-semibold text-emerald-800 underline dark:text-emerald-300"
+                      >
+                        View Order Timeline &rarr;
+                      </Link>
                     </div>
                   )}
 
+                  {/* Restaurant Recommendation Cards */}
+                  {restaurants.length > 0 && (
+                    <div className="grid gap-3 text-left sm:grid-cols-2">
+                      {restaurants.slice(0, 4).map((restaurant) => (
+                        <Link
+                          key={restaurant.id}
+                          href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
+                          className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-2xs transition-colors hover:border-orange-300 dark:border-neutral-800 dark:bg-neutral-950"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600">
+                                <Store className="h-3 w-3" />
+                                {restaurant.cuisine}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                                <Star className="h-3 w-3 text-orange-500" />
+                                {restaurant.rating.toFixed(1)}
+                              </span>
+                            </div>
+                            <h3 className="mt-1 text-xs font-bold text-neutral-950 dark:text-white">
+                              {restaurant.name}
+                            </h3>
+                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                              {restaurant.city} &middot;{" "}
+                              {restaurant.is_open ? "Open" : "Closed"}
+                            </p>
+                          </div>
+                          <span className="mt-2 text-[11px] font-semibold text-orange-600">
+                            Browse Menu &rarr;
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Dish Recommendation Cards */}
                   {resp && resp.recommendations.length > 0 && (
                     <div className="grid gap-3 text-left sm:grid-cols-2">
                       {resp.recommendations.slice(0, 6).map((item) => {
@@ -308,7 +589,7 @@ export function AgentChat() {
                         return (
                           <article
                             key={item.dish.id}
-                            className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-xs"
+                            className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-2xs dark:border-neutral-800 dark:bg-neutral-950"
                           >
                             <div>
                               <div className="flex items-start justify-between gap-2">
@@ -321,19 +602,22 @@ export function AgentChat() {
                                     />
                                     {vegStyle.label}
                                   </span>
-                                  <h3 className="mt-1.5 text-xs font-semibold text-neutral-950">
+                                  <h3 className="mt-1.5 text-xs font-semibold text-neutral-950 dark:text-white">
                                     #{item.rank} {item.dish.name}
                                   </h3>
-                                  <p className="text-[11px] text-neutral-600">
+                                  <Link
+                                    href={`/restaurants/${encodeURIComponent(item.restaurant.id)}`}
+                                    className="text-[11px] text-neutral-600 hover:text-orange-600 dark:text-neutral-400"
+                                  >
                                     {item.restaurant.name}
-                                  </p>
+                                  </Link>
                                 </div>
-                                <span className="text-sm font-bold text-neutral-950">
+                                <span className="text-sm font-bold text-neutral-950 dark:text-white">
                                   ₹{item.dish.price}
                                 </span>
                               </div>
 
-                              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+                              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                                 <span className="inline-flex items-center gap-0.5">
                                   <MapPin className="h-3 w-3" />
                                   {item.restaurant.city}
@@ -353,7 +637,7 @@ export function AgentChat() {
                               </div>
                             </div>
 
-                            <div className="mt-3 flex justify-end border-t border-neutral-100 pt-2">
+                            <div className="mt-3 flex justify-end border-t border-neutral-100 pt-2 dark:border-neutral-800">
                               {qty > 0 ? (
                                 <div className="inline-flex items-center rounded-lg border border-orange-300 bg-orange-50">
                                   <button
@@ -402,7 +686,7 @@ export function AgentChat() {
                 </div>
 
                 {isUser && (
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200">
                     <User className="h-4 w-4" />
                   </span>
                 )}
@@ -411,14 +695,17 @@ export function AgentChat() {
           })}
 
           {sending && (
-            <div className="flex items-center gap-2 text-xs text-neutral-500">
+            <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
               <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
               <span>Twiggy Genie is thinking...</span>
             </div>
           )}
+
+          <div ref={messagesEndRef} />
         </div>
 
-        <div className="border-t border-neutral-100 px-5 py-4">
+        {/* Input & Suggested Prompts */}
+        <div className="border-t border-neutral-100 px-5 py-4 dark:border-neutral-800">
           <div className="mb-3 flex flex-wrap gap-1.5">
             {SUGGESTED_PROMPTS.map((prompt) => (
               <button
@@ -426,7 +713,7 @@ export function AgentChat() {
                 type="button"
                 disabled={sending || !sessionId}
                 onClick={() => void sendMessage(prompt)}
-                className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 disabled:opacity-50"
+                className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
               >
                 {prompt}
               </button>
@@ -445,7 +732,7 @@ export function AgentChat() {
               maxLength={1000}
               disabled={sending || !sessionId}
               placeholder="Ask for spicy veg dishes, add items to cart, or place an order..."
-              className="flex-1 rounded-xl border border-neutral-300 bg-neutral-50/60 px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              className="flex-1 rounded-xl border border-neutral-300 bg-neutral-50/60 px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
             />
             <button
               type="submit"

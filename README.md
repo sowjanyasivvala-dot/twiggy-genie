@@ -51,6 +51,7 @@ Under active development for the India AI Open competition.
 - Run the automated agent & guardrail evaluations: `npm run eval` (see [docs/evaluations.md](docs/evaluations.md))
 - Start the standalone MCP stdio server: `npm run mcp:start` (see [docs/mcp.md](docs/mcp.md) for tool schemas, inspection, and client setup)
 - Review conversational safety & guardrail rules: [docs/guardrails.md](docs/guardrails.md)
+- Explore frontend routes and UI components: [docs/frontend.md](docs/frontend.md)
 
 ## Team
 
