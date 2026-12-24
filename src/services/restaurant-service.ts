@@ -68,6 +68,24 @@ export async function listRestaurants(
     andConditions.push({ price_band: query.priceBand });
   }
 
+  if (query.maxPriceBand !== undefined) {
+    andConditions.push({ price_band: { lte: query.maxPriceBand } });
+  }
+
+  if (query.minRating !== undefined) {
+    andConditions.push({ rating: { gte: query.minRating } });
+  }
+
+  if (query.location) {
+    andConditions.push({
+      OR: [
+        { city: { contains: query.location, mode: "insensitive" } },
+        { description: { contains: query.location, mode: "insensitive" } },
+        { name: { contains: query.location, mode: "insensitive" } },
+      ],
+    });
+  }
+
   if (query.search) {
     andConditions.push({
       OR: [

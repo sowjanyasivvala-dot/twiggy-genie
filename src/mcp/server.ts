@@ -6,6 +6,10 @@ import {
 } from "@/agents/conversation-memory";
 import { getPrismaClient } from "@/lib/prisma";
 import {
+  registerDiscoveryMcpTools,
+  type DiscoveryPrismaClient,
+} from "@/mcp/tools/discovery-tools";
+import {
   registerTwiggyCommerceTools,
   type McpTurnContext,
 } from "@/mcp/tools/register-commerce-tools";
@@ -56,4 +60,24 @@ export function createTwiggyMcpServer(options: CreateTwiggyMcpServerOptions): {
     server,
     sessionId: parsedSession.data,
   };
+}
+
+/**
+ * Creates a stateless HTTP-compatible Twiggy Genie MCP server exposing public
+ * restaurant discovery, dish search, menu retrieval, and recommendation tools
+ * without exposing private conversation, cart, or credential data.
+ */
+export function createDiscoveryMcpServer(
+  prismaClient?: DiscoveryPrismaClient
+): McpServer {
+  const server = new McpServer({
+    name: "twiggy-genie-discovery-mcp",
+    version: "0.2.0",
+  });
+
+  const prisma =
+    prismaClient ?? (getPrismaClient() as unknown as DiscoveryPrismaClient);
+
+  registerDiscoveryMcpTools(server, prisma);
+  return server;
 }

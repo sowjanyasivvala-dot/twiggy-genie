@@ -542,3 +542,113 @@ export async function recommendFood(
     },
   };
 }
+
+export interface SearchCatalogDishesInput {
+  query?: string;
+  cuisine?: string;
+  category?: MealType;
+  vegType?: VegType;
+  jainFriendly?: boolean;
+  maxPrice?: number;
+  excludeAllergens?: string[];
+  city?: string;
+  isOpenOnly?: boolean;
+  limit?: number;
+}
+
+/**
+ * Searches catalog dishes using structured filters while reusing meal-category
+ * suitability logic and Prisma DishWithRestaurantRecord projections.
+ */
+export async function searchCatalogDishes(
+  prisma: RecommendationPrismaClient,
+  input: SearchCatalogDishesInput
+): Promise<DishWithRestaurantRecord[]> {
+  const andConditions: Prisma.DishWhereInput[] = [];
+  const restaurantWhere: Prisma.RestaurantWhereInput = {};
+
+  if (input.isOpenOnly !== false) {
+    restaurantWhere.is_open = true;
+  }
+  if (input.city) {
+    restaurantWhere.city = { equals: input.city, mode: "insensitive" };
+  }
+  if (input.cuisine) {
+    restaurantWhere.cuisine = { equals: input.cuisine, mode: "insensitive" };
+  }
+  if (Object.keys(restaurantWhere).length > 0) {
+    andConditions.push({ restaurant: restaurantWhere });
+  }
+
+  if (input.vegType) {
+    andConditions.push({ veg_type: input.vegType });
+  }
+  if (input.jainFriendly === true) {
+    andConditions.push({ jain_friendly: true });
+  }
+  if (input.maxPrice !== undefined) {
+    andConditions.push({ price: { lte: input.maxPrice } });
+  }
+  if (input.excludeAllergens && input.excludeAllergens.length > 0) {
+    andConditions.push({
+      NOT: {
+        allergens: {
+          hasSome: input.excludeAllergens.map((a) => a.trim().toLowerCase()),
+        },
+      },
+    });
+  }
+  if (input.query) {
+    andConditions.push({
+      OR: [
+        { name: { contains: input.query, mode: "insensitive" } },
+        {
+          restaurant: {
+            cuisine: { contains: input.query, mode: "insensitive" },
+          },
+        },
+      ],
+    });
+  }
+
+  const where: Prisma.DishWhereInput =
+    andConditions.length > 0 ? { AND: andConditions } : {};
+
+  const candidates = await prisma.dish.findMany({
+    where,
+    take: 150,
+    orderBy: [{ rating: "desc" }, { price: "asc" }],
+    select: {
+      id: true,
+      restaurant_id: true,
+      name: true,
+      veg_type: true,
+      jain_friendly: true,
+      spice_level: true,
+      allergens: true,
+      price: true,
+      prep_minutes: true,
+      rating: true,
+      restaurant: {
+        select: {
+          id: true,
+          name: true,
+          city: true,
+          cuisine: true,
+          rating: true,
+          open_hours: true,
+          is_open: true,
+          price_band: true,
+        },
+      },
+    },
+  });
+
+  const filtered = input.category
+    ? candidates.filter(
+        (dish) => matchesMealSuitability(dish, input.category!).matches
+      )
+    : candidates;
+
+  return filtered.slice(0, input.limit ?? 10);
+}

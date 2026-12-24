@@ -1,61 +1,173 @@
 # Twiggy Genie MCP Server
 
-Twiggy Genie exposes its food discovery, cart, and order capabilities through a Model Context Protocol (MCP) server built with `@modelcontextprotocol/sdk`.
+Twiggy Genie exposes Model Context Protocol (MCP) integrations using the official `@modelcontextprotocol/sdk`:
 
-## Available Tools
+1. **HTTP Streamable MCP Server (`/api/mcp`)** — Stateless JSON-RPC HTTP endpoint for external AI clients to discover restaurants, search dishes, inspect menus, and request ranked recommendations using live PostgreSQL/Prisma services without accessing private conversations or credentials.
+2. **Stdio Commerce MCP Server (`src/mcp/stdio.ts`)** — Session-bound local stdio transport exposing full commerce, cart, and order workflows for the internal agent and local MCP tools.
 
-1. `search_restaurants` — Filter restaurants by city, cuisine, open status, price band, or text search.
-2. `get_restaurant_menu` — Fetch a restaurant's profile and menu filtered by diet (`veg`, `egg`, `nonveg`), Jain suitability, max price, allergens, or dish name.
-3. `recommend_dishes` — Natural-language dish recommendation and ranking over open restaurants.
-4. `get_cart` — Retrieve the bound session's cart with server-computed prices and totals.
-5. `add_to_cart` — Add a dish by `dishId`, 1-based `itemIndex`, or `dishName` with quantity validation (`1..50`) and open-restaurant checks.
-6. `update_cart_quantity` — Update a cart item's quantity (`0..50`, where `0` removes the item).
-7. `remove_from_cart` — Remove a specific item or clear the cart (`removeAll: true`).
-8. `place_order` — Two-step order placement requiring preview (`needs_confirmation`) before explicit confirmation, with `idempotencyKey` support and atomic cart consumption.
-9. `get_order_status` — Check order status for orders belonging to the bound session.
+## Architecture
 
-## Starting the MCP Server (Stdio)
+```text
+src/mcp/
+├── server.ts                       # createDiscoveryMcpServer (HTTP) + createTwiggyMcpServer (session-bound)
+├── http-handler.ts                 # WebStandardStreamableHTTPServerTransport adapter for /api/mcp
+├── client.ts                       # In-memory MCP client wrapper used by Gemini agent
+├── stdio.ts                        # Local stdio MCP entrypoint (npm run mcp:start)
+├── schemas/
+│   └── discovery.ts                # Strict Zod input schemas for all 5 HTTP discovery tools
+├── types/
+│   └── discovery.ts                # Structured response types for HTTP discovery tools
+└── tools/
+    ├── discovery-tools.ts          # Phase 10 HTTP discovery & recommendation tool handlers
+    └── register-commerce-tools.ts  # Session-bound commerce tool registration
+```
 
-From `twiggy-genie/`:
+All tools reuse existing Prisma services (`listRestaurants`, `getRestaurantMenu`, `recommendFood`, `searchCatalogDishes`) and sanitize untrusted catalog descriptions before returning output.
+
+## HTTP MCP Endpoint (`/api/mcp`)
+
+- **Endpoint:** `POST /api/mcp` (MCP Streamable HTTP JSON-RPC)
+- **Discovery Metadata:** `GET /api/mcp` returns server name, version, transport, and registered tool names.
+
+### Available HTTP MCP Tools
+
+#### 1. `search_restaurants`
+Search restaurants by city, cuisine, location, budget/price band, minimum rating, open status, and keyword.
+- **Parameters:** `city?`, `cuisine?`, `location?`, `maxBudget?` (INR), `priceBand?` (`1..4`), `minRating?` (`0..5`), `isOpen?`, `search?`, `limit?` (`1..20`, default `10`)
+
+#### 2. `get_restaurant_details`
+Retrieve restaurant profile details by ID along with its available menu.
+- **Parameters:** `restaurantId` (required, e.g. `"R001"`), `includeMenu?` (`boolean`, default `true`)
+
+#### 3. `search_dishes`
+Search dishes by name/query, cuisine, meal category, veg/egg/nonveg diet, Jain suitability, max price, and allergen exclusions.
+- **Parameters:** `query?`, `name?`, `cuisine?`, `category?` (`breakfast | lunch | dinner | snack | dessert`), `vegType?` (`veg | egg | nonveg`), `jainFriendly?`, `maxPrice?`, `excludeAllergens?`, `city?`, `isOpenOnly?` (default `true`), `limit?` (`1..20`, default `10`)
+
+#### 4. `recommend_restaurants`
+Generate ranked restaurant recommendations with top matching dishes based on user preferences.
+- **Parameters:** `query?`, `cuisine?`, `location?`, `city?`, `maxBudget?`, `vegType?`, `jainFriendly?`, `excludedAllergens?`, `minRating?`, `limit?` (`1..15`, default `6`)
+
+#### 5. `get_menu`
+Retrieve the menu of a selected restaurant with optional dietary, price, allergen, and search filters.
+- **Parameters:** `restaurantId` (required), `vegType?`, `jainFriendly?`, `maxPrice?`, `excludeAllergens?`, `search?`
+
+## Example Requests & Responses
+
+### Initialize & Call `search_restaurants` (`POST /api/mcp`)
+
+Headers required by MCP Streamable HTTP:
+- `Content-Type: application/json`
+- `Accept: application/json, text/event-stream`
+
+Request:
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "search_restaurants",
+    "arguments": {
+      "city": "Hyderabad",
+      "cuisine": "Biryani",
+      "minRating": 4.0,
+      "isOpen": true,
+      "limit": 5
+    }
+  }
+}
+```
+
+Response (`200 OK`):
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "isError": false,
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"restaurants\":[{\"id\":\"R004\",\"name\":\"Royal Corner 4\",\"city\":\"Hyderabad\",\"cuisine\":\"Biryani\",\"rating\":4.1,\"open_hours\":\"10:00-23:00\",\"is_open\":true,\"price_band\":2,\"dishCount\":25}],\"total\":1}"
+      }
+    ]
+  }
+}
+```
+
+### Call `recommend_restaurants`
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "recommend_restaurants",
+    "arguments": {
+      "cuisine": "South Indian",
+      "city": "Bengaluru",
+      "vegType": "veg",
+      "maxBudget": 250,
+      "limit": 3
+    }
+  }
+}
+```
+
+## Local Development & External Client Integration
+
+### Start Local Next.js Server (Exposes `/api/mcp`)
+
+```bash
+npm run dev
+# HTTP MCP available at http://localhost:3000/api/mcp
+```
+
+Quick metadata check:
+```bash
+curl http://localhost:3000/api/mcp
+```
+
+### Connect with MCP TypeScript SDK (`StreamableHTTPClientTransport`)
+
+```ts
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const client = new Client({ name: "external-ai-app", version: "1.0.0" });
+const transport = new StreamableHTTPClientTransport(
+  new URL("http://localhost:3000/api/mcp")
+);
+await client.connect(transport);
+const tools = await client.listTools();
+const res = await client.callTool({
+  name: "search_dishes",
+  arguments: { vegType: "veg", maxPrice: 200, city: "Bengaluru" },
+});
+await client.close();
+```
+
+### External MCP Inspector / Remote Client Config
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie-http": {
+      "type": "streamable-http",
+      "url": "http://localhost:3000/api/mcp"
+    }
+  }
+}
+```
+
+### Standalone Stdio MCP Server (Full Commerce + Cart + Orders)
 
 ```bash
 npm run mcp:start
 ```
 
-Optional environment variables:
-
-- `DATABASE_URL` (required for PostgreSQL access via Prisma)
-- `MCP_SESSION_ID` (optional dedicated session identifier; if omitted, a unique `mcp_<uuid>` session ID is generated per process—shared `"default"` is rejected)
-
-## Inspecting Available Tools
-
-Using the official MCP Inspector:
-
+Inspect stdio tools:
 ```bash
 npx @modelcontextprotocol/inspector npx tsx src/mcp/stdio.ts
-```
-
-Or programmatically via `createTwiggyMcpClient` (`src/mcp/client.ts`):
-
-```ts
-const mcp = await createTwiggyMcpClient({ sessionId: "session_123" });
-const tools = await mcp.listTools();
-await mcp.close();
-```
-
-## External MCP Client Configuration Example
-
-```json
-{
-  "mcpServers": {
-    "twiggy-genie": {
-      "command": "npx",
-      "args": ["tsx", "src/mcp/stdio.ts"],
-      "cwd": "/path/to/twiggy-genie",
-      "env": {
-        "MCP_SESSION_ID": "external_client_session_1"
-      }
-    }
-  }
-}
 ```

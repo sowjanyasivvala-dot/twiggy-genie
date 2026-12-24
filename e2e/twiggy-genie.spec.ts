@@ -184,4 +184,50 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     ).toBeVisible();
     await page.unrouteAll({ behavior: "ignoreErrors" });
   });
+
+  test("HTTP MCP /api/mcp endpoint serves live PostgreSQL discovery tools", async ({
+    request,
+  }) => {
+    const metaRes = await request.get("/api/mcp");
+    expect(metaRes.status()).toBe(200);
+    const meta = (await metaRes.json()) as {
+      transport: string;
+      tools: string[];
+    };
+    expect(meta.transport).toBe("streamable-http");
+    expect(meta.tools).toEqual([
+      "search_restaurants",
+      "get_restaurant_details",
+      "search_dishes",
+      "recommend_restaurants",
+      "get_menu",
+    ]);
+
+    const callRes = await request.post("/api/mcp", {
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "get_restaurant_details",
+          arguments: { restaurantId: "R001", includeMenu: true },
+        },
+      },
+    });
+    expect(callRes.status()).toBe(200);
+    const rpc = (await callRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+    };
+    expect(rpc.result?.isError).toBe(false);
+    const parsed = JSON.parse(rpc.result?.content?.[0]?.text ?? "{}") as {
+      restaurant?: { id?: string; name?: string };
+      totalDishes?: number;
+    };
+    expect(parsed.restaurant?.id).toBe("R001");
+    expect(parsed.totalDishes).toBe(25);
+  });
 });

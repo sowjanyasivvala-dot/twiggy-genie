@@ -29,9 +29,12 @@ export const OrderIdSchema = z
 export const RestaurantsQuerySchema = z.object({
   city: z.string().trim().min(1).max(60).optional(),
   cuisine: z.string().trim().min(1).max(60).optional(),
+  location: z.string().trim().min(1).max(100).optional(),
   search: z.string().trim().min(1).max(120).optional(),
   isOpen: z.enum(["true", "false"]).optional(),
   priceBand: z.coerce.number().int().min(1).max(4).optional(),
+  maxPriceBand: z.coerce.number().int().min(1).max(4).optional(),
+  minRating: z.coerce.number().min(0).max(5).optional(),
   page: z.coerce.number().int().min(1).max(50).optional().default(1),
   limit: z.coerce.number().int().min(1).max(120).optional().default(20),
 });

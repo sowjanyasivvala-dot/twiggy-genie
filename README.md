@@ -50,7 +50,7 @@ Under active development for the India AI Open competition.
 - Run the unit & integration test suite: `npm run test`
 - Run browser end-to-end Playwright tests: `npm run test:e2e` (after `npm run build`)
 - Run the automated agent & guardrail evaluations: `npm run eval` (see [docs/evaluations.md](docs/evaluations.md))
-- Start the standalone MCP stdio server: `npm run mcp:start` (see [docs/mcp.md](docs/mcp.md) for tool schemas, inspection, and client setup)
+- Start the standalone stdio MCP server: `npm run mcp:start` or connect external AI apps to the HTTP MCP endpoint at `/api/mcp` (see [docs/mcp.md](docs/mcp.md) for tool schemas, examples, and client setup)
 - Review conversational safety & guardrail rules: [docs/guardrails.md](docs/guardrails.md)
 - Explore frontend routes, persistent history UI, and components: [docs/frontend.md](docs/frontend.md)
 
