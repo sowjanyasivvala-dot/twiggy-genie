@@ -185,9 +185,20 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 
-  test("HTTP MCP /api/mcp endpoint serves live PostgreSQL discovery tools", async ({
+  test("HTTP MCP /api/mcp endpoint and /api/health serve live PostgreSQL data", async ({
     request,
   }) => {
+    const healthRes = await request.get("/api/health");
+    expect(healthRes.status()).toBe(200);
+    const health = (await healthRes.json()) as {
+      status: string;
+      database: string;
+      catalog: { restaurants: number; dishes: number };
+    };
+    expect(health.status).toBe("ok");
+    expect(health.database).toBe("connected");
+    expect(health.catalog).toEqual({ restaurants: 120, dishes: 3000 });
+
     const metaRes = await request.get("/api/mcp");
     expect(metaRes.status()).toBe(200);
     const meta = (await metaRes.json()) as {

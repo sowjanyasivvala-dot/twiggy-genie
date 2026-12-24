@@ -17,6 +17,7 @@
     "db:studio": "prisma studio",
     "mcp:start": "tsx src/mcp/stdio.ts",
     "eval": "tsx evaluations/run-evals.ts",
+    "eval:official": "tsx evaluations/run-official-intents.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

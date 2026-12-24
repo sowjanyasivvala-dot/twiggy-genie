@@ -27,7 +27,7 @@ const CITY_OR_DISCOVERY_REGEX =
   /\b(bengaluru|bangalore|mumbai|delhi|hyderabad|chennai|pune|under|below|find|show|get|something|anything|surprise\s+me|what\s+should)\b/i;
 
 const GREETING_OR_FOLLOWUP_REGEX =
-  /^(hi|hello|hey|good\s+(morning|afternoon|evening)|help|start|thanks|thank\s+you|yes|yeah|yep|no|nope|confirm|confirmed|cancel|ok|okay|sure|proceed|go\s+ahead|first|second|third|cheaper|more|next)[.!?\s]*$/i;
+  /^(hi|hello|hey|good\s+(morning|afternoon|evening)|help|start|thanks|thank\s+you|yes|yeah|yep|no|nope|confirm|confirmed|cancel|ok|okay|sure|proceed|go\s+ahead|first|second|third|cheaper|more|next|make\s+it\s+(?:one|two|three|four|five|\d+))[.!?\s]*$/i;
 
 const EXPLICIT_OUT_OF_SCOPE_REGEX =
   /\b(weather|forecast|temperature|stock\s*market|share\s*price|crypto|bitcoin|ethereum|python|javascript|typescript|write\s+(?:a\s+)?code|solve\s+equation|math|calculus|algebra|physics|chemistry|flight|hotel|train\s+ticket|movie\s+ticket|politics|election|president|prime\s+minister|medical\s+advice|diagnose|lawsuit|legal\s+advice|poem|essay|translate)\b/i;
@@ -94,6 +94,9 @@ export function classifyRequestScope(
 const COMMERCE_OR_FOLLOWUP_ACTION_REGEX =
   /\b(cart|basket|order|checkout|status|track|menu|restaurant|restaurants|add|remove|delete|update|quantity|confirm|yes|no|cancel|first|second|third|total)\b|R\d{3}|D\d{4}|ORD-\d+/i;
 
+const UNDERSPECIFIED_COLD_PHRASE_REGEX =
+  /^(make\s+it\s+(?:one|two|three|four|five|\d+)|something\s+nice|food|what\s+should\s+i\s+eat)[.!?\s]*$/i;
+
 /**
  * Checks whether a food discovery query is too vague to execute meaningfully
  * and should prompt the user with a clarifying question first.
@@ -104,6 +107,14 @@ export function detectAmbiguousFoodRequest(
   profile?: RecommendRequest["profile"]
 ): AmbiguityAssessment {
   const trimmed = message.trim();
+
+  if (!sessionHasContext && UNDERSPECIFIED_COLD_PHRASE_REGEX.test(trimmed)) {
+    return {
+      isAmbiguous: true,
+      clarifyingQuestion:
+        "Could you share which dish, cuisine, city, dietary preference, or budget you would like to order with first?",
+    };
+  }
 
   if (
     sessionHasContext ||
