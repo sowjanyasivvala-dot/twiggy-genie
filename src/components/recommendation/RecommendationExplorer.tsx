@@ -8,11 +8,15 @@ import {
   Flame,
   Loader2,
   MapPin,
+  Minus,
+  Plus,
   Search,
   Sparkles,
   Star,
   Utensils,
 } from "lucide-react";
+import { useCart } from "@/components/commerce/CartProvider";
+import { VEG_BADGE_STYLES } from "@/components/commerce/veg-badges";
 import type { RecommendResponse } from "@/types/recommendation";
 
 const EXAMPLE_QUERIES = [
@@ -23,27 +27,6 @@ const EXAMPLE_QUERIES = [
   "Recommend healthy dinner options.",
   "Suggest South Indian food for two people.",
 ] as const;
-
-const VEG_BADGE_STYLES: Record<
-  "veg" | "egg" | "nonveg",
-  { label: string; dotClass: string; badgeClass: string }
-> = {
-  veg: {
-    label: "Veg",
-    dotClass: "bg-emerald-600",
-    badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  },
-  egg: {
-    label: "Egg",
-    dotClass: "bg-amber-500",
-    badgeClass: "border-amber-200 bg-amber-50 text-amber-800",
-  },
-  nonveg: {
-    label: "Non-veg",
-    dotClass: "bg-rose-600",
-    badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
-  },
-};
 
 function buildPreferencePills(
   prefs: RecommendResponse["extractedPreferences"]
@@ -74,6 +57,8 @@ function buildPreferencePills(
 }
 
 export function RecommendationExplorer() {
+  const { addToCart, updateQuantity, getDishQuantity, mutatingDishId } =
+    useCart();
   const [query, setQuery] = useState("");
   const [activeQuery, setActiveQuery] = useState<string | null>(null);
   const [result, setResult] = useState<RecommendResponse | null>(null);
@@ -147,7 +132,7 @@ export function RecommendationExplorer() {
   return (
     <section
       aria-label="Food recommendation engine"
-      className="mt-8 space-y-6"
+      className="space-y-6"
     >
       <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs sm:p-6">
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
@@ -359,23 +344,77 @@ export function RecommendationExplorer() {
                         </p>
                       </div>
 
-                      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-neutral-100 pt-3 text-xs text-neutral-500">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5 text-neutral-400" />
-                          {item.restaurant.city}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Star className="h-3.5 w-3.5 text-orange-500" />
-                          {item.dish.rating.toFixed(1)}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Flame className="h-3.5 w-3.5 text-orange-500" />
-                          Spice {item.dish.spice_level}/5
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5 text-neutral-400" />
-                          {item.dish.prep_minutes} min
-                        </span>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 pt-3 text-xs text-neutral-500">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 text-neutral-400" />
+                            {item.restaurant.city}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Star className="h-3.5 w-3.5 text-orange-500" />
+                            {item.dish.rating.toFixed(1)}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Flame className="h-3.5 w-3.5 text-orange-500" />
+                            Spice {item.dish.spice_level}/5
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5 text-neutral-400" />
+                            {item.dish.prep_minutes} min
+                          </span>
+                        </div>
+
+                        {(() => {
+                          const qty = getDishQuantity(item.dish.id);
+                          const isBusy = mutatingDishId === item.dish.id;
+                          return qty > 0 ? (
+                            <div className="inline-flex items-center rounded-xl border border-orange-300 bg-orange-50">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void updateQuantity(item.dish.id, qty - 1)
+                                }
+                                className="px-2 py-1 text-orange-700 hover:bg-orange-100 disabled:opacity-40"
+                                aria-label={`Decrease ${item.dish.name}`}
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="min-w-[1.75rem] text-center text-xs font-bold text-orange-900">
+                                {isBusy ? (
+                                  <Loader2 className="mx-auto h-3 w-3 animate-spin" />
+                                ) : (
+                                  qty
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy || !item.restaurant.is_open}
+                                onClick={() =>
+                                  void updateQuantity(item.dish.id, qty + 1)
+                                }
+                                className="px-2 py-1 text-orange-700 hover:bg-orange-100 disabled:opacity-40"
+                                aria-label={`Increase ${item.dish.name}`}
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy || !item.restaurant.is_open}
+                              onClick={() => void addToCart(item.dish.id, 1)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5" />
+                              )}
+                              Add to Cart
+                            </button>
+                          );
+                        })()}
                       </div>
                     </article>
                   );

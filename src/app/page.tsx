@@ -1,11 +1,11 @@
 import { Sparkles, UtensilsCrossed } from "lucide-react";
-import { RecommendationExplorer } from "@/components/recommendation/RecommendationExplorer";
+import { TwiggyWorkspace } from "@/components/commerce/TwiggyWorkspace";
 
 export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-neutral-50 text-neutral-900">
       <header className="border-b border-neutral-200 bg-white/80 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500 text-white shadow-sm">
               <UtensilsCrossed className="h-5 w-5" />
@@ -17,12 +17,12 @@ export default function Home() {
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-orange-700">
             <span className="h-2 w-2 rounded-full bg-orange-500" />
-            Recommendation Engine Live
+            Commerce &amp; Recommendations Live
           </span>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-10 sm:px-6 sm:py-14">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-10 sm:px-6 sm:py-12">
         <section className="max-w-3xl">
           <div className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white px-3.5 py-1.5 text-xs font-medium text-neutral-700 shadow-xs">
             <Sparkles className="h-3.5 w-3.5 text-orange-500" />
@@ -44,11 +44,11 @@ export default function Home() {
           </p>
         </section>
 
-        <RecommendationExplorer />
+        <TwiggyWorkspace />
       </main>
 
       <footer className="border-t border-neutral-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2 px-4 py-5 text-xs text-neutral-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 text-xs text-neutral-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>Twiggy Genie &middot; AI-Powered Food Ordering Platform</span>
           <span>120 restaurants &middot; 3,000 dishes</span>
         </div>
