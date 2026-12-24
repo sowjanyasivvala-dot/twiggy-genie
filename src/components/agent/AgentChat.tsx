@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Bot,
   CheckCircle2,
   Clock,
   Flame,
+  History,
   Loader2,
   MapPin,
+  MessageSquare,
   Minus,
   Plus,
   RotateCcw,
@@ -18,11 +20,19 @@ import {
   Sparkles,
   Star,
   Store,
+  Trash2,
   User,
+  X,
 } from "lucide-react";
 import { useCart } from "@/components/commerce/CartProvider";
 import { VEG_BADGE_STYLES } from "@/components/commerce/veg-badges";
-import type { AgentChatResponse } from "@/types/agent";
+import type {
+  AgentChatResponse,
+  ConversationDetailView,
+  ConversationSummaryView,
+} from "@/types/agent";
+
+const ACTIVE_CONVERSATION_STORAGE_KEY = "twiggy_genie_active_conversation_v1";
 
 const SUGGESTED_PROMPTS = [
   "Suggest spicy vegetarian food in Hyderabad.",
@@ -55,6 +65,34 @@ const WELCOME_MESSAGE: ChatMessageEntry = {
   text: "Hi! I am Twiggy Genie. Tell me what you are craving, set your dietary or budget preferences above, or ask me to manage your cart and place an order.",
 };
 
+function mapDetailToMessages(
+  detail: ConversationDetailView
+): ChatMessageEntry[] {
+  if (detail.messages.length === 0) {
+    return [WELCOME_MESSAGE];
+  }
+  return detail.messages.map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.content,
+    isError: Boolean(m.metadata?.error),
+    response:
+      m.role === "assistant" && m.metadata
+        ? {
+            sessionId: detail.sessionId,
+            conversationId: detail.id,
+            assistantMessage: m.content,
+            detectedIntent: m.metadata.detectedIntent ?? "general_food_assistance",
+            recommendations: m.metadata.recommendations ?? [],
+            requestedAction: m.metadata.requestedAction ?? null,
+            actionResult: m.metadata.actionResult ?? null,
+            requiresConfirmation: Boolean(m.metadata.requiresConfirmation),
+            error: m.metadata.error ?? null,
+          }
+        : undefined,
+  }));
+}
+
 export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
   const {
     sessionId,
@@ -64,7 +102,6 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
     mutatingDishId,
     syncCart,
     syncOrder,
-    rotateSession,
   } = useCart();
 
   const cleanInitial = initialQuery.trim();
@@ -79,6 +116,15 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(() => Boolean(cleanInitial));
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [conversations, setConversations] = useState<ConversationSummaryView[]>(
+    []
+  );
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
   const [diet, setDiet] = useState<"" | "veg" | "egg" | "nonveg" | "jain">("");
   const [maxBudget, setMaxBudget] = useState<string>("");
@@ -112,9 +158,106 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
     };
   }
 
+  const fetchHistoryList = useCallback(async (activeSessionId: string) => {
+    try {
+      const response = await fetch(
+        `/api/conversations?sessionId=${encodeURIComponent(activeSessionId)}`,
+        { cache: "no-store" }
+      );
+      if (!response.ok) return [];
+      const data = (await response.json()) as {
+        conversations?: ConversationSummaryView[];
+      };
+      const list = data.conversations ?? [];
+      setConversations(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const loadConversation = useCallback(
+    async (activeSessionId: string, conversationId: string) => {
+      try {
+        const response = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}?sessionId=${encodeURIComponent(activeSessionId)}`,
+          { cache: "no-store" }
+        );
+        if (!response.ok) return false;
+        const data = (await response.json()) as {
+          conversation?: ConversationDetailView;
+        };
+        if (!data.conversation) return false;
+
+        setActiveConversationId(data.conversation.id);
+        window.localStorage.setItem(
+          ACTIVE_CONVERSATION_STORAGE_KEY,
+          data.conversation.id
+        );
+        setMessages(mapDetailToMessages(data.conversation));
+        if (
+          data.conversation.dietPreference &&
+          ["veg", "egg", "nonveg", "jain"].includes(
+            data.conversation.dietPreference
+          )
+        ) {
+          setDiet(
+            data.conversation.dietPreference as "veg" | "egg" | "nonveg" | "jain"
+          );
+        } else {
+          setDiet("");
+        }
+        setMaxBudget(
+          data.conversation.budgetPreference
+            ? String(data.conversation.budgetPreference)
+            : ""
+        );
+        setExcludedAllergens(data.conversation.allergenPreferences ?? []);
+        setErrorBanner(null);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+
+    async function hydrateHistory() {
+      setLoadingHistory(true);
+      try {
+        const list = await fetchHistoryList(sessionId);
+        if (cancelled) return;
+
+        if (!cleanInitial && list.length > 0) {
+          const savedId = window.localStorage.getItem(
+            ACTIVE_CONVERSATION_STORAGE_KEY
+          );
+          const targetId =
+            savedId && list.some((c) => c.id === savedId)
+              ? savedId
+              : list[0].id;
+          await loadConversation(sessionId, targetId);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingHistory(false);
+        }
+      }
+    }
+
+    void hydrateHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, cleanInitial, fetchHistoryList, loadConversation]);
 
   useEffect(() => {
     if (!cleanInitial || !sessionId || autoSentRef.current) {
@@ -125,11 +268,24 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
 
     async function runInitialPrompt() {
       try {
+        const createRes = await fetch("/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId }),
+        });
+        const createdData = createRes.ok
+          ? ((await createRes.json()) as {
+              conversation?: ConversationSummaryView;
+            })
+          : {};
+        const newConvId = createdData.conversation?.id;
+
         const response = await fetch("/api/agent/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             sessionId,
+            ...(newConvId ? { conversationId: newConvId } : {}),
             message: cleanInitial,
           }),
         });
@@ -156,6 +312,13 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           return;
         }
 
+        if (data.conversationId) {
+          setActiveConversationId(data.conversationId);
+          window.localStorage.setItem(
+            ACTIVE_CONVERSATION_STORAGE_KEY,
+            data.conversationId
+          );
+        }
         if (data.actionResult?.cart) syncCart(data.actionResult.cart);
         if (
           data.actionResult?.order &&
@@ -177,6 +340,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
             isError: Boolean(data.error),
           },
         ]);
+        void fetchHistoryList(sessionId);
       } catch {
         if (!cancelled) {
           const msg =
@@ -198,7 +362,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [cleanInitial, sessionId, syncCart, syncOrder]);
+  }, [cleanInitial, sessionId, syncCart, syncOrder, fetchHistoryList]);
 
   async function sendMessage(text: string, confirmOrder = false) {
     const trimmed = text.trim();
@@ -226,6 +390,9 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId,
+          ...(activeConversationId
+            ? { conversationId: activeConversationId }
+            : {}),
           message: trimmed,
           ...(confirmOrder ? { confirmOrder: true } : {}),
           ...(profile ? { profile } : {}),
@@ -254,6 +421,14 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         return;
       }
 
+      if (data.conversationId) {
+        setActiveConversationId(data.conversationId);
+        window.localStorage.setItem(
+          ACTIVE_CONVERSATION_STORAGE_KEY,
+          data.conversationId
+        );
+      }
+
       if (data.actionResult?.cart) {
         syncCart(data.actionResult.cart);
       }
@@ -275,6 +450,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           isError: Boolean(data.error),
         },
       ]);
+      void fetchHistoryList(sessionId);
     } catch {
       const networkError =
         "Network error while contacting Twiggy Genie. Please try again.";
@@ -298,11 +474,65 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
     void sendMessage(input);
   }
 
-  function handleNewConversation() {
-    rotateSession();
-    setMessages([WELCOME_MESSAGE]);
+  async function handleNewConversation() {
+    if (!sessionId || sending) return;
     setErrorBanner(null);
     setInput("");
+    setMessages([WELCOME_MESSAGE]);
+
+    try {
+      const response = await fetch("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      });
+      if (response.ok) {
+        const data = (await response.json()) as {
+          conversation?: ConversationSummaryView;
+        };
+        if (data.conversation) {
+          setActiveConversationId(data.conversation.id);
+          window.localStorage.setItem(
+            ACTIVE_CONVERSATION_STORAGE_KEY,
+            data.conversation.id
+          );
+          setConversations((prev) => [data.conversation!, ...prev]);
+        }
+      } else {
+        setActiveConversationId(null);
+        window.localStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+      }
+    } catch {
+      setActiveConversationId(null);
+      window.localStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+    }
+    setMobileHistoryOpen(false);
+  }
+
+  async function handleDeleteConversation(conversationId: string) {
+    if (!sessionId) return;
+    try {
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}?sessionId=${encodeURIComponent(sessionId)}`,
+        { method: "DELETE" }
+      );
+      if (!response.ok) return;
+
+      const remaining = conversations.filter((c) => c.id !== conversationId);
+      setConversations(remaining);
+
+      if (activeConversationId === conversationId) {
+        if (remaining.length > 0) {
+          await loadConversation(sessionId, remaining[0].id);
+        } else {
+          setActiveConversationId(null);
+          window.localStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+          setMessages([WELCOME_MESSAGE]);
+        }
+      }
+    } catch {
+      setErrorBanner("Could not delete conversation right now.");
+    }
   }
 
   function toggleAllergen(allergen: string) {
@@ -313,11 +543,136 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
     );
   }
 
+  function renderHistoryList() {
+    if (loadingHistory) {
+      return (
+        <div className="space-y-2 p-3">
+          {Array.from({ length: 3 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="h-12 animate-pulse rounded-xl bg-neutral-100 dark:bg-neutral-800"
+            />
+          ))}
+        </div>
+      );
+    }
+
+    if (conversations.length === 0) {
+      return (
+        <div className="p-4 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          <MessageSquare className="mx-auto h-6 w-6 text-neutral-300 dark:text-neutral-600" />
+          <p className="mt-2 font-medium">No saved conversations yet</p>
+          <p className="mt-1 text-[11px]">
+            Send a message to save your chat history automatically.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <ul className="space-y-1.5 p-2.5">
+        {conversations.map((conv) => {
+          const isActive = conv.id === activeConversationId;
+          return (
+            <li
+              key={conv.id}
+              className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-colors ${
+                isActive
+                  ? "border-orange-300 bg-orange-50 text-orange-950 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-100"
+                  : "border-transparent bg-transparent text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800/80"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  void loadConversation(sessionId, conv.id);
+                  setMobileHistoryOpen(false);
+                }}
+                className="min-w-0 flex-1 text-left"
+              >
+                <p className="truncate font-semibold">{conv.title}</p>
+                <p className="mt-0.5 text-[10px] text-neutral-500 dark:text-neutral-400">
+                  {conv.messageCount} msgs
+                  {conv.dietPreference ? ` · ${conv.dietPreference}` : ""}
+                  {conv.budgetPreference ? ` · ≤₹${conv.budgetPreference}` : ""}
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteConversation(conv.id)}
+                aria-label={`Delete conversation ${conv.title}`}
+                className="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
   return (
     <section
       aria-label="Twiggy Genie AI Chat Assistant"
-      className="space-y-4"
+      className="grid items-start gap-4 md:grid-cols-[240px_minmax(0,1fr)]"
     >
+      {/* Desktop Conversation History Sidebar */}
+      <aside
+        aria-label="Conversation history"
+        className="hidden overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-xs md:block dark:border-neutral-800 dark:bg-neutral-900"
+      >
+        <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3.5 dark:border-neutral-800">
+          <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 dark:text-white">
+            <History className="h-4 w-4 text-orange-500" />
+            <span>History</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleNewConversation()}
+            disabled={sending || !sessionId}
+            aria-label="Start new conversation"
+            className="rounded-lg border border-neutral-200 px-2 py-1 text-[11px] font-semibold text-neutral-700 hover:border-orange-300 hover:text-orange-700 dark:border-neutral-700 dark:text-neutral-200"
+          >
+            + New
+          </button>
+        </div>
+        <div className="max-h-[540px] overflow-y-auto">
+          {renderHistoryList()}
+        </div>
+      </aside>
+
+      {/* Mobile History Drawer */}
+      {mobileHistoryOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conversation history drawer"
+          className="fixed inset-0 z-50 flex bg-neutral-950/50 md:hidden"
+          onClick={() => setMobileHistoryOpen(false)}
+        >
+          <div
+            className="flex h-full w-72 flex-col bg-white shadow-xl dark:bg-neutral-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3.5 dark:border-neutral-800">
+              <span className="text-sm font-bold text-neutral-950 dark:text-white">
+                Conversations
+              </span>
+              <button
+                type="button"
+                aria-label="Close history drawer"
+                onClick={() => setMobileHistoryOpen(false)}
+                className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">{renderHistoryList()}</div>
+          </div>
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
         {/* Chat Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-gradient-to-r from-orange-50/80 to-white px-5 py-4 dark:border-neutral-800 dark:from-neutral-900 dark:to-neutral-900">
@@ -330,21 +685,31 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 Twiggy Genie Assistant
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Gemini AI &middot; Guardrailed MCP tools &middot; Live DB prices
+                Gemini AI &middot; Guardrailed MCP tools &middot; Persistent
+                memory
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileHistoryOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 md:hidden dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+            >
+              <History className="h-3.5 w-3.5" />
+              History
+            </button>
+
             <span className="hidden items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-medium text-orange-700 sm:inline-flex dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-300">
               <Sparkles className="h-3 w-3" />
-              Multi-turn Memory
+              PostgreSQL Memory
             </span>
 
             <button
               type="button"
-              onClick={handleNewConversation}
-              disabled={sending}
+              onClick={() => void handleNewConversation()}
+              disabled={sending || !sessionId}
               className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:border-orange-300 hover:text-orange-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <RotateCcw className="h-3.5 w-3.5" />

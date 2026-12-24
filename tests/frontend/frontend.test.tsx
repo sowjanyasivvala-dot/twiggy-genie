@@ -275,8 +275,30 @@ describe("Phase 8 Frontend UI", () => {
   it("handles AI chat prompts, dietary filters, new conversation, and API errors", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const method = init?.method ?? "GET";
       if (url.startsWith("/api/cart")) {
         return new Response(JSON.stringify({ cart: makeEmptyCart() }), { status: 200 });
+      }
+      if (url.startsWith("/api/conversations") && method === "GET") {
+        return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
+      }
+      if (url === "/api/conversations" && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            conversation: {
+              id: "conv_1",
+              sessionId: "web_test_1",
+              title: "New Conversation",
+              dietPreference: null,
+              budgetPreference: null,
+              allergenPreferences: [],
+              messageCount: 0,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+          }),
+          { status: 201 }
+        );
       }
       if (url === "/api/agent/chat") {
         const body = JSON.parse(String(init?.body)) as {
@@ -365,8 +387,10 @@ describe("Phase 8 Frontend UI", () => {
     });
 
     // New Conversation clears message history
-    fireEvent.click(screen.getByRole("button", { name: /New Conversation/i }));
-    expect(screen.queryByText(/#1 Mysore Masala Dosa/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New Conversation" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/#1 Mysore Masala Dosa/)).toBeNull();
+    });
   });
 
   it("supports cart checkout confirmation, order tracking timeline, and responsive navbar/drawer", async () => {

@@ -16,7 +16,8 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "mcp:start": "tsx src/mcp/stdio.ts",
-    "eval": "tsx evaluations/run-evals.ts"
+    "eval": "tsx evaluations/run-evals.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
@@ -31,6 +32,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

@@ -48,6 +48,7 @@ export interface AgentErrorInfo {
 
 export interface AgentChatResponse {
   sessionId: string;
+  conversationId?: string;
   assistantMessage: string;
   detectedIntent: string;
   recommendations: RecommendationItem[];
@@ -55,4 +56,35 @@ export interface AgentChatResponse {
   actionResult: AgentActionResult | null;
   requiresConfirmation: boolean;
   error: AgentErrorInfo | null;
+}
+
+export interface ConversationMessageView {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  metadata: {
+    detectedIntent?: string;
+    requestedAction?: string | null;
+    recommendations?: RecommendationItem[];
+    actionResult?: AgentActionResult | null;
+    requiresConfirmation?: boolean;
+    error?: AgentErrorInfo | null;
+  } | null;
+  createdAt: string;
+}
+
+export interface ConversationSummaryView {
+  id: string;
+  sessionId: string;
+  title: string;
+  dietPreference: string | null;
+  budgetPreference: number | null;
+  allergenPreferences: string[];
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationDetailView extends ConversationSummaryView {
+  messages: ConversationMessageView[];
 }

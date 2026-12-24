@@ -6,11 +6,15 @@ import {
 } from "@google/genai";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
+export const DEFAULT_GEMINI_MAX_RETRIES = 2;
 
 export interface GeminiConfiguration {
   apiKey: string | null;
   model: string;
   configured: boolean;
+  timeoutMs: number;
+  maxRetries: number;
 }
 
 export interface GeminiGenerateParams {
@@ -44,6 +48,16 @@ export class GeminiConfigError extends Error {
   }
 }
 
+export class GeminiTimeoutError extends Error {
+  readonly code = "GEMINI_TIMEOUT";
+  readonly status = 504;
+
+  constructor(timeoutMs: number) {
+    super(`Gemini request timed out after ${timeoutMs}ms.`);
+    this.name = "GeminiTimeoutError";
+  }
+}
+
 /**
  * Reads Gemini configuration from server environment variables.
  */
@@ -52,20 +66,132 @@ export function getGeminiConfiguration(
 ): GeminiConfiguration {
   const rawKey = env.GEMINI_API_KEY?.trim();
   const rawModel = env.GEMINI_MODEL?.trim();
+  const parsedTimeout = Number(env.GEMINI_TIMEOUT_MS);
+  const parsedRetries = Number(env.GEMINI_MAX_RETRIES);
 
   return {
     apiKey: rawKey && rawKey.length > 0 ? rawKey : null,
     model: rawModel && rawModel.length > 0 ? rawModel : DEFAULT_GEMINI_MODEL,
     configured: Boolean(rawKey && rawKey.length > 0),
+    timeoutMs:
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000
+        ? Math.min(60000, Math.round(parsedTimeout))
+        : DEFAULT_GEMINI_TIMEOUT_MS,
+    maxRetries:
+      Number.isInteger(parsedRetries) &&
+      parsedRetries >= 0 &&
+      parsedRetries <= 4
+        ? parsedRetries
+        : DEFAULT_GEMINI_MAX_RETRIES,
   };
 }
 
 /**
- * Creates a server-side Gemini client wrapper using the official @google/genai SDK.
+ * Determines whether a Gemini provider failure is transient and safe to retry.
+ */
+export function isTransientGeminiError(error: unknown): boolean {
+  if (error instanceof GeminiTimeoutError) {
+    return true;
+  }
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const msg = error.message.toLowerCase();
+  if (
+    msg.includes("api_key_invalid") ||
+    msg.includes("invalid api key") ||
+    msg.includes("permission denied") ||
+    msg.includes("401") ||
+    msg.includes("403") ||
+    msg.includes("400")
+  ) {
+    return false;
+  }
+  return (
+    msg.includes("429") ||
+    msg.includes("500") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("unavailable") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("rate limit") ||
+    msg.includes("timeout") ||
+    msg.includes("timed out") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("fetch failed")
+  );
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new GeminiTimeoutError(timeoutMs));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
+ * Wraps any GeminiModelClient with bounded retries and timeout protection.
+ */
+export function withGeminiResilience(
+  client: GeminiModelClient,
+  options?: {
+    timeoutMs?: number;
+    maxRetries?: number;
+    baseDelayMs?: number;
+  }
+): GeminiModelClient {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
+  const maxRetries = options?.maxRetries ?? DEFAULT_GEMINI_MAX_RETRIES;
+  const baseDelayMs = options?.baseDelayMs ?? 300;
+
+  return {
+    model: client.model,
+    async generateContent(params) {
+      let lastError: unknown;
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        try {
+          return await withTimeout(client.generateContent(params), timeoutMs);
+        } catch (error) {
+          lastError = error;
+          const canRetry =
+            attempt < maxRetries && isTransientGeminiError(error);
+          if (!canRetry) {
+            throw error;
+          }
+          const delayMs = baseDelayMs * 2 ** attempt;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+      throw lastError;
+    },
+  };
+}
+
+/**
+ * Creates a server-side Gemini client wrapper using the official @google/genai SDK
+ * with timeout protection and bounded retries for transient errors.
  */
 export function createGeminiClient(options?: {
   apiKey?: string;
   model?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
 }): GeminiModelClient {
   const config = getGeminiConfiguration();
   const apiKey = options?.apiKey?.trim() || config.apiKey;
@@ -81,7 +207,7 @@ export function createGeminiClient(options?: {
 
   const ai = new GoogleGenAI({ apiKey });
 
-  return {
+  const baseClient: GeminiModelClient = {
     model,
     async generateContent(params) {
       const response = await ai.models.generateContent({
@@ -97,4 +223,9 @@ export function createGeminiClient(options?: {
       };
     },
   };
+
+  return withGeminiResilience(baseClient, {
+    timeoutMs: options?.timeoutMs ?? config.timeoutMs,
+    maxRetries: options?.maxRetries ?? config.maxRetries,
+  });
 }

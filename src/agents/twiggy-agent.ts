@@ -1,13 +1,17 @@
 import type { Content } from "@google/genai";
 import type { AgentPrismaClient } from "@/agents/agent-tools";
 import {
+  deriveConversationTitle,
   getAgentMemoryStore,
+  hasConversationPersistence,
+  PersistentConversationRepository,
   type AgentSessionState,
   type ConversationMemoryStore,
 } from "@/agents/conversation-memory";
 import {
   createGeminiClient,
   GeminiConfigError,
+  GeminiTimeoutError,
   type GeminiModelClient,
 } from "@/agents/gemini-client";
 import {
@@ -73,6 +77,16 @@ function buildSessionContextNote(session: AgentSessionState): string {
     parts.push(`lastOrderId=${session.lastOrderId}`);
   }
 
+  if (session.dietPreference || session.budgetPreference || session.allergenPreferences.length > 0) {
+    parts.push(
+      `savedPreferences=${JSON.stringify({
+        diet: session.dietPreference,
+        maxBudget: session.budgetPreference,
+        allergens: session.allergenPreferences,
+      })}`
+    );
+  }
+
   parts.push(
     `pendingOrderConfirmation=${session.pendingOrderConfirmation ? "true" : "false"}`
   );
@@ -107,7 +121,59 @@ export async function runTwiggyAgentTurn(
   deps: RunAgentDependencies
 ): Promise<AgentChatResponse> {
   const memoryStore = deps.memoryStore ?? getAgentMemoryStore();
-  const session = memoryStore.getOrCreate(request.sessionId);
+  const persistentRepo =
+    !deps.memoryStore && hasConversationPersistence(deps.prisma)
+      ? new PersistentConversationRepository(deps.prisma)
+      : null;
+
+  const session = persistentRepo
+    ? await persistentRepo.loadOrCreateSessionState(
+        request.sessionId,
+        request.conversationId
+      )
+    : memoryStore.getOrCreate(request.sessionId);
+
+  if (persistentRepo) {
+    const mirror = memoryStore.getOrCreate(request.sessionId);
+    Object.assign(mirror, session);
+  }
+
+  async function saveConversationTurn(params: {
+    assistantMessage: string;
+    detectedIntent: string;
+    requestedAction: string | null;
+    recommendations: RecommendationItem[];
+    actionResult: AgentActionResult | null;
+    requiresConfirmation: boolean;
+  }) {
+    if (persistentRepo) {
+      await persistentRepo.persistTurn({
+        session,
+        userMessage: request.message,
+        assistantMessage: params.assistantMessage,
+        assistantMetadata: {
+          detectedIntent: params.detectedIntent,
+          requestedAction: params.requestedAction,
+          recommendations: params.recommendations,
+          actionResult: params.actionResult,
+          requiresConfirmation: params.requiresConfirmation,
+          error: null,
+        },
+        profile: request.profile,
+      });
+    } else {
+      if (session.title === "New Conversation") {
+        session.title = deriveConversationTitle(request.message);
+      }
+      memoryStore.appendTurn(request.sessionId, "user", request.message);
+      memoryStore.appendTurn(
+        request.sessionId,
+        "model",
+        params.assistantMessage
+      );
+    }
+  }
+
   const sessionHasContext =
     session.turns.length > 0 ||
     session.lastRecommendations.length > 0 ||
@@ -116,23 +182,31 @@ export async function runTwiggyAgentTurn(
 
   const scope = classifyRequestScope(request.message, sessionHasContext);
   if (!scope.allowed && scope.refusalMessage) {
-    memoryStore.appendTurn(request.sessionId, "user", request.message);
-    memoryStore.appendTurn(request.sessionId, "model", scope.refusalMessage);
+    const actionResult: AgentActionResult = {
+      toolName:
+        scope.category === "security_violation"
+          ? "safety_guard"
+          : "scope_guard",
+      status: "rejected",
+      message: scope.refusalMessage,
+    };
+    await saveConversationTurn({
+      assistantMessage: scope.refusalMessage,
+      detectedIntent: scope.detectedIntent,
+      requestedAction: null,
+      recommendations: [],
+      actionResult,
+      requiresConfirmation: false,
+    });
 
     return {
       sessionId: request.sessionId,
+      conversationId: session.conversationId,
       assistantMessage: scope.refusalMessage,
       detectedIntent: scope.detectedIntent,
       recommendations: [],
       requestedAction: null,
-      actionResult: {
-        toolName:
-          scope.category === "security_violation"
-            ? "safety_guard"
-            : "scope_guard",
-        status: "rejected",
-        message: scope.refusalMessage,
-      },
+      actionResult,
       requiresConfirmation: false,
       error: null,
     };
@@ -145,24 +219,28 @@ export async function runTwiggyAgentTurn(
       request.profile
     );
     if (ambiguity.isAmbiguous && ambiguity.clarifyingQuestion) {
-      memoryStore.appendTurn(request.sessionId, "user", request.message);
-      memoryStore.appendTurn(
-        request.sessionId,
-        "model",
-        ambiguity.clarifyingQuestion
-      );
+      const actionResult: AgentActionResult = {
+        toolName: "clarification_guard",
+        status: "ok",
+        message: ambiguity.clarifyingQuestion,
+      };
+      await saveConversationTurn({
+        assistantMessage: ambiguity.clarifyingQuestion,
+        detectedIntent: "clarify_request",
+        requestedAction: null,
+        recommendations: [],
+        actionResult,
+        requiresConfirmation: false,
+      });
 
       return {
         sessionId: request.sessionId,
+        conversationId: session.conversationId,
         assistantMessage: ambiguity.clarifyingQuestion,
         detectedIntent: "clarify_request",
         recommendations: [],
         requestedAction: null,
-        actionResult: {
-          toolName: "clarification_guard",
-          status: "ok",
-          message: ambiguity.clarifyingQuestion,
-        },
+        actionResult,
         requiresConfirmation: false,
         error: null,
       };
@@ -190,16 +268,31 @@ export async function runTwiggyAgentTurn(
         confirmed: true,
       });
 
+      if (persistentRepo) {
+        const mirror = memoryStore.get(request.sessionId);
+        if (mirror) {
+          session.lastOrderId = mirror.lastOrderId;
+          session.pendingOrderConfirmation = mirror.pendingOrderConfirmation;
+        }
+      }
+
       const assistantMessage =
         outcome.actionResult.status === "ok" && outcome.actionResult.order
           ? `Order ${outcome.actionResult.order.id} is confirmed for ₹${outcome.actionResult.order.total}. Estimated delivery ETA: ${outcome.actionResult.order.estimatedEtaMinutes} mins.`
           : (outcome.actionResult.message ?? "Could not place order.");
 
-      memoryStore.appendTurn(request.sessionId, "user", request.message);
-      memoryStore.appendTurn(request.sessionId, "model", assistantMessage);
+      await saveConversationTurn({
+        assistantMessage,
+        detectedIntent: outcome.detectedIntent,
+        requestedAction: "place_order",
+        recommendations: [],
+        actionResult: outcome.actionResult,
+        requiresConfirmation: outcome.requiresConfirmation,
+      });
 
       return {
         sessionId: request.sessionId,
+        conversationId: session.conversationId,
         assistantMessage,
         detectedIntent: outcome.detectedIntent,
         recommendations: [],
@@ -262,6 +355,15 @@ export async function runTwiggyAgentTurn(
               )
             : "Unknown Gemini error";
         console.error("Gemini API error:", safeError);
+
+        if (error instanceof GeminiTimeoutError) {
+          throw new AgentUpstreamError(
+            "GEMINI_TIMEOUT",
+            "The AI assistant timed out waiting for Gemini. Please try again shortly.",
+            504
+          );
+        }
+
         throw new AgentUpstreamError(
           "GEMINI_API_ERROR",
           "The AI assistant could not reach Gemini right now. Please try again shortly."
@@ -321,6 +423,18 @@ export async function runTwiggyAgentTurn(
     }
   }
 
+  if (persistentRepo) {
+    const mirror = memoryStore.get(request.sessionId);
+    if (mirror) {
+      session.lastQuery = mirror.lastQuery;
+      session.lastPreferences = mirror.lastPreferences;
+      session.lastRecommendations = mirror.lastRecommendations;
+      session.lastMenu = mirror.lastMenu;
+      session.lastOrderId = mirror.lastOrderId;
+      session.pendingOrderConfirmation = mirror.pendingOrderConfirmation;
+    }
+  }
+
   if (!finalText) {
     finalText =
       actionResult?.message ??
@@ -337,11 +451,18 @@ export async function runTwiggyAgentTurn(
     requiresConfirmation,
   });
 
-  memoryStore.appendTurn(request.sessionId, "user", request.message);
-  memoryStore.appendTurn(request.sessionId, "model", safeAssistantMessage);
+  await saveConversationTurn({
+    assistantMessage: safeAssistantMessage,
+    detectedIntent,
+    requestedAction,
+    recommendations,
+    actionResult,
+    requiresConfirmation,
+  });
 
   return {
     sessionId: request.sessionId,
+    conversationId: session.conversationId,
     assistantMessage: safeAssistantMessage,
     detectedIntent,
     recommendations,

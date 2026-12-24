@@ -21,7 +21,8 @@ Phase 8 delivers a multi-route Next.js App Router frontend styled with Tailwind 
 
 ## API Integration
 
-- `POST /api/agent/chat` — Conversational AI chat with dietary/budget/allergen `profile` and explicit `confirmOrder` support.
+- `POST /api/agent/chat` — Conversational AI chat with persistent PostgreSQL `conversationId`, dietary/budget/allergen `profile`, and explicit `confirmOrder` support.
+- `GET/POST /api/conversations` & `GET/DELETE /api/conversations/[id]` — Session-isolated PostgreSQL conversation history listing, creation, reload, and deletion.
 - `POST /api/recommend` — Natural-language recommendation finder and trending dishes.
 - `GET /api/restaurants` & `GET /api/restaurants/[id]/menu` — Live restaurant discovery and menu filtering.
 - `GET/POST/PATCH/DELETE /api/cart` — Server-verified cart CRUD.

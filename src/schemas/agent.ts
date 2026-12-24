@@ -21,9 +21,17 @@ export const AgentSessionIdSchema = SessionIdSchema.refine(
   "Agent conversations require a dedicated sessionId and cannot use 'default'."
 );
 
+export const ConversationIdSchema = z
+  .string()
+  .trim()
+  .min(1, "Conversation ID cannot be empty.")
+  .max(64, "Conversation ID must be 64 characters or fewer.")
+  .regex(/^[a-zA-Z0-9_-]+$/, "Invalid conversation ID format.");
+
 export const AgentChatRequestSchema = z
   .object({
     sessionId: AgentSessionIdSchema,
+    conversationId: ConversationIdSchema.optional(),
     message: z
       .string()
       .trim()
@@ -31,6 +39,16 @@ export const AgentChatRequestSchema = z
       .max(1000, "Message must be 1,000 characters or fewer."),
     confirmOrder: z.boolean().optional(),
     profile: RecommendProfileSchema.optional(),
+  })
+  .strict();
+
+export const CreateConversationSchema = z
+  .object({
+    sessionId: AgentSessionIdSchema,
+    title: z.string().trim().min(1).max(120).optional(),
+    dietPreference: z.enum(["veg", "egg", "nonveg", "jain"]).optional(),
+    budgetPreference: z.number().int().positive().max(100000).optional(),
+    allergenPreferences: z.array(z.string().trim().min(1)).max(15).optional(),
   })
   .strict();
 

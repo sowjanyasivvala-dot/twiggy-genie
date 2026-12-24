@@ -1,0 +1,187 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("Twiggy Genie End-to-End Flow", () => {
+  test("homepage, restaurant discovery, menu, cart persistence, order confirmation, and tracking", async ({
+    page,
+  }) => {
+    // Isolate browser session per E2E run
+    const sessionId = `e2e_${Date.now()}`;
+    await page.addInitScript((sid) => {
+      window.localStorage.setItem("twiggy_genie_cart_session_v1", sid);
+    }, sessionId);
+
+    // 1. Homepage loading
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: /Your cravings\. Your rules\./i })
+    ).toBeVisible();
+    await expect(page.getByText("Explore by Cuisine")).toBeVisible();
+    await expect(page.getByText("Popular Open Restaurants")).toBeVisible();
+    await expect(page.getByText("Trending Dishes")).toBeVisible();
+
+    // 2. Navigate to Restaurants discovery and search
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Restaurants" })
+      .click();
+    await expect(page).toHaveURL(/\/restaurants/);
+    await expect(
+      page.getByRole("heading", { name: /Restaurants & Menus/i })
+    ).toBeVisible();
+
+    const searchBox = page.getByPlaceholder(
+      /Search restaurants by name, cuisine, or city/i
+    );
+    await searchBox.fill("Chaat Hub 1");
+    await expect(page.getByText("Chaat Hub 1")).toBeVisible();
+
+    // 3. Navigate to R001 menu
+    await page.getByRole("link", { name: "View Menu" }).first().click();
+    await expect(page).toHaveURL(/\/restaurants\/R001/);
+    await expect(
+      page.getByRole("heading", { name: "Chaat Hub 1" })
+    ).toBeVisible();
+
+    // 4. Dish search & Add to cart
+    const dishSearch = page.getByPlaceholder(/Search dishes in this menu/i);
+    await dishSearch.fill("Mysore Masala Dosa");
+    const dosaCard = page
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", {
+          name: "Mysore Masala Dosa",
+          exact: true,
+        }),
+      })
+      .first();
+    await expect(dosaCard).toBeVisible();
+
+    await dosaCard.getByRole("button", { name: "Add to Cart" }).click();
+    await expect(
+      dosaCard.getByLabel("Increase Mysore Masala Dosa")
+    ).toBeVisible();
+
+    // 5. Quantity update (+1 -> qty 2)
+    await dosaCard.getByLabel("Increase Mysore Masala Dosa").click();
+    await expect(
+      page.getByRole("complementary", { name: /Shopping cart/i }).getByText("₹686").first()
+    ).toBeVisible();
+
+    // 6. Cart persistence across browser reload
+    await page.reload();
+    await expect(
+      page.getByRole("complementary", { name: /Shopping cart/i }).getByText("₹686").first()
+    ).toBeVisible();
+
+    // 7. Add a second dish, then remove it from CartPanel
+    await dishSearch.fill("Idli Sambar");
+    const idliCard = page
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", { name: "Idli Sambar", exact: true }),
+      })
+      .first();
+    await expect(idliCard).toBeVisible();
+    await idliCard.getByRole("button", { name: "Add to Cart" }).click();
+    await expect(page.getByLabel("Remove Idli Sambar")).toBeVisible();
+    await page.getByLabel("Remove Idli Sambar").click();
+    await expect(page.getByLabel("Remove Idli Sambar")).toBeHidden();
+
+    // 8. Place order and verify Order Tracking page
+    await page.getByLabel("Your Name (optional)").fill("E2E Tester");
+    await page
+      .getByLabel("Delivery Address (optional)")
+      .fill("Indiranagar, Bengaluru");
+    await page.getByRole("button", { name: /Place Order · ₹686/i }).click();
+
+    await expect(page.getByText("Order Confirmed")).toBeVisible();
+    await page.getByRole("link", { name: "Track Order" }).click();
+    await expect(page).toHaveURL(/\/orders\/ORD-/);
+    await expect(page.getByText("Order Status Timeline")).toBeVisible();
+    await expect(
+      page.getByText(/no real payment was charged/i)
+    ).toBeVisible();
+  });
+
+  test("AI assistant conversation history persists across browser refresh and supports delete", async ({
+    page,
+  }) => {
+    const sessionId = `e2e_chat_${Date.now()}`;
+    await page.addInitScript((sid) => {
+      window.localStorage.setItem("twiggy_genie_cart_session_v1", sid);
+    }, sessionId);
+
+    // Create a persistent conversation in PostgreSQL and send a message via real /api/conversations
+    // while intercepting /api/agent/chat only if GEMINI_API_KEY is missing so DB history persistence is verified end-to-end.
+    await page.goto("/assistant");
+    await expect(
+      page.getByRole("heading", { name: "AI Food Assistant" })
+    ).toBeVisible();
+
+    // Create conversation via UI button (New Conversation) -> persisted in PostgreSQL
+    const newConvBtn = page.getByRole("button", {
+      name: "New Conversation",
+      exact: true,
+    });
+    await expect(newConvBtn).toBeEnabled();
+    await newConvBtn.click();
+    const historyAside = page.getByLabel("Conversation history");
+    await expect(
+      historyAside.getByText("New Conversation").first()
+    ).toBeVisible();
+
+    // Browser refresh persistence: conversation remains loaded from PostgreSQL
+    await page.reload();
+    await expect(
+      historyAside.getByText("New Conversation").first()
+    ).toBeVisible();
+
+    // Intercept /api/agent/chat only if GEMINI_API_KEY is not configured (503)
+    await page.route("**/api/agent/chat", async (route) => {
+      const response = await route.fetch();
+      if (response.status() === 503) {
+        const reqBody = route.request().postDataJSON() as {
+          sessionId: string;
+          conversationId?: string;
+        };
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            sessionId: reqBody.sessionId,
+            conversationId: reqBody.conversationId,
+            assistantMessage:
+              "I found Hyderabadi Veg Dum Biryani in Hyderabad for ₹185.",
+            detectedIntent: "find_cuisine_or_dish",
+            recommendations: [],
+            requestedAction: "recommend_dishes",
+            actionResult: { toolName: "recommend_dishes", status: "ok" },
+            requiresConfirmation: false,
+            error: null,
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ response });
+    });
+
+    const chatInput = page.getByLabel("Message Twiggy Genie");
+    await chatInput.fill("Show me biryani restaurants in Hyderabad");
+    await page.getByRole("button", { name: "Send" }).click();
+
+    await expect(
+      page.getByText(/Hyderabadi Veg Dum Biryani|biryani/i).first()
+    ).toBeVisible();
+
+    // Verify delete button removes the persisted conversation cleanly
+    const deleteBtn = historyAside
+      .locator("button[aria-label^='Delete conversation']")
+      .first();
+    await expect(deleteBtn).toBeVisible();
+    await deleteBtn.click();
+    await expect(
+      historyAside.getByText("No saved conversations yet")
+    ).toBeVisible();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+});

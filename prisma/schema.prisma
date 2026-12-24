@@ -129,3 +129,37 @@ model OrderItem {
   @@index([dish_id])
   @@map("order_items")
 }
+
+model Conversation {
+  id                         String                @id @default(cuid())
+  session_id                 String
+  title                      String                @default("New Conversation")
+  diet_preference            String?
+  budget_preference          Int?
+  allergen_preferences       String[]
+  last_query                 String?
+  last_preferences           Json?
+  last_recommendations       Json?
+  last_menu                  Json?
+  last_order_id              String?
+  pending_order_confirmation Boolean               @default(false)
+  created_at                 DateTime              @default(now())
+  updated_at                 DateTime              @updatedAt
+  messages                   ConversationMessage[]
+
+  @@index([session_id, updated_at])
+  @@map("conversations")
+}
+
+model ConversationMessage {
+  id              String       @id @default(cuid())
+  conversation_id String
+  role            String
+  content         String       @db.Text
+  metadata        Json?
+  created_at      DateTime     @default(now())
+  conversation    Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, created_at])
+  @@map("conversation_messages")
+}
