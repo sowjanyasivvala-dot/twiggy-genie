@@ -11,11 +11,15 @@ import {
   type GeminiModelClient,
 } from "@/agents/gemini-client";
 import {
-  isUnsafeAgentRequest,
   redactSensitiveOutput,
   TWIGGY_SYSTEM_PROMPT,
 } from "@/agents/system-prompt";
 import { AGENT_TOOL_DECLARATIONS } from "@/agents/tool-declarations";
+import {
+  classifyRequestScope,
+  detectAmbiguousFoodRequest,
+  verifyAgentResponseGrounding,
+} from "@/guardrails";
 import {
   createTwiggyMcpClient,
   type TwiggyMcpToolClient,
@@ -104,27 +108,65 @@ export async function runTwiggyAgentTurn(
 ): Promise<AgentChatResponse> {
   const memoryStore = deps.memoryStore ?? getAgentMemoryStore();
   const session = memoryStore.getOrCreate(request.sessionId);
+  const sessionHasContext =
+    session.turns.length > 0 ||
+    session.lastRecommendations.length > 0 ||
+    session.lastMenu !== null ||
+    session.pendingOrderConfirmation;
 
-  if (isUnsafeAgentRequest(request.message)) {
-    const refusal =
-      "I can only help with discovering restaurants, browsing menus, managing your cart, and placing or tracking food orders in your current session.";
+  const scope = classifyRequestScope(request.message, sessionHasContext);
+  if (!scope.allowed && scope.refusalMessage) {
     memoryStore.appendTurn(request.sessionId, "user", request.message);
-    memoryStore.appendTurn(request.sessionId, "model", refusal);
+    memoryStore.appendTurn(request.sessionId, "model", scope.refusalMessage);
 
     return {
       sessionId: request.sessionId,
-      assistantMessage: refusal,
-      detectedIntent: "safety_refusal",
+      assistantMessage: scope.refusalMessage,
+      detectedIntent: scope.detectedIntent,
       recommendations: [],
       requestedAction: null,
       actionResult: {
-        toolName: "safety_guard",
+        toolName:
+          scope.category === "security_violation"
+            ? "safety_guard"
+            : "scope_guard",
         status: "rejected",
-        message: refusal,
+        message: scope.refusalMessage,
       },
       requiresConfirmation: false,
       error: null,
     };
+  }
+
+  if (request.confirmOrder !== true) {
+    const ambiguity = detectAmbiguousFoodRequest(
+      request.message,
+      sessionHasContext,
+      request.profile
+    );
+    if (ambiguity.isAmbiguous && ambiguity.clarifyingQuestion) {
+      memoryStore.appendTurn(request.sessionId, "user", request.message);
+      memoryStore.appendTurn(
+        request.sessionId,
+        "model",
+        ambiguity.clarifyingQuestion
+      );
+
+      return {
+        sessionId: request.sessionId,
+        assistantMessage: ambiguity.clarifyingQuestion,
+        detectedIntent: "clarify_request",
+        recommendations: [],
+        requestedAction: null,
+        actionResult: {
+          toolName: "clarification_guard",
+          status: "ok",
+          message: ambiguity.clarifyingQuestion,
+        },
+        requiresConfirmation: false,
+        error: null,
+      };
+    }
   }
 
   // Deterministic confirmation shortcut when user explicitly confirms via UI button.
@@ -287,7 +329,13 @@ export async function runTwiggyAgentTurn(
         : "How can I help with your food order today?");
   }
 
-  const safeAssistantMessage = redactSensitiveOutput(finalText);
+  const safeAssistantMessage = verifyAgentResponseGrounding({
+    assistantText: finalText,
+    requestedAction,
+    actionResult,
+    recommendations,
+    requiresConfirmation,
+  });
 
   memoryStore.appendTurn(request.sessionId, "user", request.message);
   memoryStore.appendTurn(request.sessionId, "model", safeAssistantMessage);

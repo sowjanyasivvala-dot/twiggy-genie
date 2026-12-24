@@ -1,6 +1,12 @@
 import type { AgentSessionState } from "@/agents/conversation-memory";
 import { sanitizeUntrustedText } from "@/agents/system-prompt";
 import {
+  checkAllergenConflicts,
+  formatConsistentGuardrailError,
+  formatOrderConfirmationSummary,
+  verifyDishSafety,
+} from "@/guardrails";
+import {
   AGENT_TOOL_NAMES,
   AddToCartArgsSchema,
   GetCartArgsSchema,
@@ -384,6 +390,11 @@ export async function executeAgentTool(
           parsed.data.profile ?? ctx.userProfile
         );
 
+        const allergenCheck = checkAllergenConflicts(
+          parsed.data.query,
+          mergedProfile?.allergens ?? []
+        );
+
         const result = await recommendFood(ctx.prisma, {
           query: parsed.data.query,
           page: 1,
@@ -395,6 +406,14 @@ export async function executeAgentTool(
         ctx.session.lastPreferences = result.extractedPreferences;
         ctx.session.lastRecommendations = result.recommendations;
 
+        const baseMessage =
+          result.pagination.total === 0
+            ? "No dishes from open restaurants matched all of your filters."
+            : `Found ${result.pagination.total} matching dishes.`;
+        const combinedMessage = allergenCheck.warningMessage
+          ? `${allergenCheck.warningMessage} ${baseMessage}`
+          : baseMessage;
+
         return {
           toolName,
           detectedIntent: result.parsedIntent.label,
@@ -403,6 +422,7 @@ export async function executeAgentTool(
             status: result.status,
             totalMatches: result.pagination.total,
             clarifyingQuestion: result.parsedIntent.clarifyingQuestion,
+            allergenWarning: allergenCheck.warningMessage,
             recommendations: result.recommendations.map((item) => ({
               itemIndex: item.rank,
               dishId: item.dish.id,
@@ -424,7 +444,7 @@ export async function executeAgentTool(
           actionResult: {
             toolName,
             status: "ok",
-            message: `Found ${result.pagination.total} matching dishes.`,
+            message: combinedMessage,
           },
           requiresConfirmation: false,
         };
@@ -470,6 +490,33 @@ export async function executeAgentTool(
           parsed.data,
           false
         );
+
+        if (ctx.userProfile) {
+          const candidateDish = await ctx.prisma.dish.findUnique({
+            where: { id: dishId },
+            include: {
+              restaurant: {
+                select: {
+                  id: true,
+                  name: true,
+                  city: true,
+                  is_open: true,
+                  open_hours: true,
+                },
+              },
+            },
+          });
+          if (candidateDish) {
+            const safety = verifyDishSafety(candidateDish, ctx.userProfile);
+            if (!safety.safe) {
+              throw new CommerceServiceError(
+                409,
+                "ALLERGEN_OR_DIET_CONFLICT",
+                safety.reasons.join(" ")
+              );
+            }
+          }
+        }
 
         const cart = await addToCart(ctx.prisma, ctx.session.sessionId, {
           dishId,
@@ -629,7 +676,7 @@ export async function executeAgentTool(
               status: "needs_confirmation",
               cart: currentCart,
               orderPreview,
-              message: `Order total is ₹${currentCart.total}. Please confirm to place your order.`,
+              message: formatOrderConfirmationSummary(orderPreview),
             },
             requiresConfirmation: true,
           };
@@ -705,17 +752,21 @@ export async function executeAgentTool(
     }
   } catch (error) {
     if (error instanceof CommerceServiceError) {
+      const friendlyMessage = formatConsistentGuardrailError(
+        error.code,
+        error.message
+      );
       return {
         toolName,
         detectedIntent: "tool_error",
         llmPayload: {
-          error: error.message,
+          error: friendlyMessage,
           code: error.code,
         },
         actionResult: {
           toolName,
           status: error.status === 403 ? "rejected" : "error",
-          message: error.message,
+          message: friendlyMessage,
         },
         requiresConfirmation: false,
       };
