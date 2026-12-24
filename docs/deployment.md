@@ -61,8 +61,16 @@ Configure these in **Vercel Project Settings -> Environment Variables** (never c
 2. If a code regression is on `main`, revert the merge commit on a hotfix branch (`git revert -m 1 <merge-commit>`) and redeploy.
 3. Because all Prisma migrations (`20261224054910_init_catalog`, `20261224062000_add_commerce_cart_orders`, `20261224073200_add_persistent_conversations`) are strictly additive, rolling back application code remains schema-compatible without destructive database rollbacks.
 
-## 7. Known Limitations
+## 7. Troubleshooting
+
+- **`/api/health` returns `503 degraded`:** Confirm `DATABASE_URL` in Vercel uses the Supabase connection pooler (`?pgbouncer=true` or port `6543`/`5432` pooler) and the project is not paused.
+- **`POST /api/agent/chat` returns `503 GEMINI_UNAVAILABLE` or `504 GEMINI_TIMEOUT`:** Verify `GEMINI_API_KEY` is set for the active Vercel environment (**Preview** vs **Production**), ensure quota is available, or raise `GEMINI_TIMEOUT_MS` (default `25000`).
+- **Vercel Prisma build fails (`Cannot find module .../generated/prisma`):** Ensure the build command runs `npx prisma generate --config=prisma7.config.ts && npm run build` (configured in `vercel.json`).
+- **Preview CLI deployment auth error:** Install/authenticate Vercel CLI (`npm i -g vercel && vercel login`) or provide `VERCEL_TOKEN` in your shell before running `vercel deploy`.
+
+## 8. Known Limitations
 
 - Orders and delivery tracking are simulated (no real payment processor or courier dispatch).
 - `/api/mcp` is a stateless public discovery endpoint and does not require bearer auth by default.
-- Live Gemini evaluation cannot pass in environments where `GEMINI_API_KEY` is omitted.
+- Live Gemini evaluation and preview AI chat require configuring a valid `GEMINI_API_KEY`.
+- In the official 120-restaurant/3,000-dish catalog, Hyderabad contains 0 `Desserts`-cuisine restaurants and no open dishes priced at or below ₹150 (`no_results` guidance reports genuine catalog limits and DB-verified alternatives).

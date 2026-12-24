@@ -113,14 +113,26 @@ export function verifyAgentResponseGrounding(
     return actionResult.message;
   }
 
-  // 4. When recommendations are empty after a search, avoid hallucinated dishes.
+  // 4. When recommendations are empty after a search, avoid hallucinated prices/dishes
+  // while permitting verified catalog guidance returned by the backend service.
   if (
     requestedAction === "recommend_dishes" &&
     recommendations.length === 0 &&
     actionResult?.status === "ok" &&
     trimmed.includes("₹")
   ) {
-    return "I could not find any open-restaurant dishes matching every constraint in your request. Try relaxing your budget, city, or dietary filters and I will search again.";
+    const backendMessage = actionResult.message ?? "";
+    const mentionedPrices = trimmed.match(/₹\s*\d+/g) ?? [];
+    const hasUnverifiedPrice = mentionedPrices.some((priceToken) => {
+      const normalized = priceToken.replace(/\s+/g, "");
+      return !backendMessage.includes(normalized);
+    });
+    if (hasUnverifiedPrice || !backendMessage) {
+      return (
+        backendMessage ||
+        "I could not find any open-restaurant dishes matching every constraint in your request. Try relaxing your budget, city, or dietary filters and I will search again."
+      );
+    }
   }
 
   return (

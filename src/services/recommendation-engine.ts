@@ -528,6 +528,11 @@ export async function recommendFood(
         ? "ambiguous"
         : "ok";
 
+  const noResultsGuidance =
+    total === 0
+      ? await buildNoResultsGuidance(prisma, extractedPreferences)
+      : undefined;
+
   return {
     status,
     query: request.query,
@@ -540,6 +545,110 @@ export async function recommendFood(
       total,
       totalPages,
     },
+    ...(noResultsGuidance ? { noResultsGuidance } : {}),
+  };
+}
+
+function toNoResultsAlternative(dish: DishWithRestaurantRecord) {
+  return {
+    dishId: dish.id,
+    dishName: dish.name,
+    restaurantId: dish.restaurant.id,
+    restaurantName: dish.restaurant.name,
+    city: dish.restaurant.city,
+    cuisine: dish.restaurant.cuisine,
+    price: dish.price,
+  };
+}
+
+/**
+ * Queries strictly safe (diet + allergen compliant, open restaurant) fallback
+ * options from the database when exact recommendation filters yield 0 matches.
+ * Never fabricates dishes, restaurants, or prices.
+ */
+async function buildNoResultsGuidance(
+  prisma: RecommendationPrismaClient,
+  prefs: ExtractedPreferences
+) {
+  const safeBase = {
+    vegType: prefs.vegType ?? undefined,
+    jainFriendly: prefs.jainFriendly === true ? true : undefined,
+    excludeAllergens:
+      prefs.excludedAllergens.length > 0 ? prefs.excludedAllergens : undefined,
+    isOpenOnly: true,
+    sortBy: "price" as const,
+  };
+
+  const inCityAlternatives = prefs.city
+    ? await searchCatalogDishes(prisma, {
+        ...safeBase,
+        city: prefs.city,
+        limit: 3,
+      })
+    : [];
+
+  const crossCityCategoryAlternatives =
+    prefs.cuisines.length > 0 || prefs.mealType === "dessert"
+      ? await searchCatalogDishes(prisma, {
+          ...safeBase,
+          cuisine: prefs.cuisines[0],
+          category: prefs.mealType === "dessert" ? "dessert" : undefined,
+          maxPrice: prefs.maxBudget ?? undefined,
+          limit: 3,
+        })
+      : [];
+
+  const seen = new Set<string>();
+  const alternatives = [
+    ...inCityAlternatives,
+    ...crossCityCategoryAlternatives,
+  ]
+    .filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    })
+    .slice(0, 4)
+    .map(toNoResultsAlternative);
+
+  const constraintParts: string[] = [];
+  if (prefs.city) constraintParts.push(`in ${prefs.city}`);
+  if (prefs.cuisines.length > 0) {
+    constraintParts.push(prefs.cuisines.join("/"));
+  } else if (prefs.mealType) {
+    constraintParts.push(prefs.mealType);
+  }
+  if (prefs.maxBudget !== null) constraintParts.push(`under ₹${prefs.maxBudget}`);
+
+  const constraintSummary =
+    constraintParts.length > 0 ? ` (${constraintParts.join(", ")})` : "";
+
+  const hints: string[] = [];
+  if (inCityAlternatives.length > 0 && prefs.city) {
+    const cheapestInCity = inCityAlternatives[0];
+    hints.push(
+      `The lowest-priced matching open options in ${prefs.city} start at ₹${cheapestInCity.price} (for example, ${cheapestInCity.name} at ${cheapestInCity.restaurant.name})`
+    );
+  }
+  const otherCityOption = crossCityCategoryAlternatives.find(
+    (d) =>
+      !prefs.city || d.restaurant.city.toLowerCase() !== prefs.city.toLowerCase()
+  );
+  if (otherCityOption) {
+    hints.push(
+      `within-budget ${otherCityOption.restaurant.cuisine} options are available in ${otherCityOption.restaurant.city} (such as ${otherCityOption.name} at ${otherCityOption.restaurant.name} for ₹${otherCityOption.price})`
+    );
+  }
+
+  const baseNotice = `No open-restaurant dishes matched every constraint${constraintSummary}.`;
+  const guidanceTail =
+    hints.length > 0
+      ? ` ${hints.join("; ")}.`
+      : " Try increasing your budget or relaxing your city or cuisine filters and I will search again.";
+
+  return {
+    message: `${baseNotice}${guidanceTail}`,
+    alternatives,
   };
 }
 
@@ -553,6 +662,7 @@ export interface SearchCatalogDishesInput {
   excludeAllergens?: string[];
   city?: string;
   isOpenOnly?: boolean;
+  sortBy?: "rating" | "price";
   limit?: number;
 }
 
@@ -617,7 +727,10 @@ export async function searchCatalogDishes(
   const candidates = await prisma.dish.findMany({
     where,
     take: 150,
-    orderBy: [{ rating: "desc" }, { price: "asc" }],
+    orderBy:
+      input.sortBy === "price"
+        ? [{ price: "asc" }, { rating: "desc" }]
+        : [{ rating: "desc" }, { price: "asc" }],
     select: {
       id: true,
       restaurant_id: true,

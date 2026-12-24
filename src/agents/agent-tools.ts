@@ -408,7 +408,8 @@ export async function executeAgentTool(
 
         const baseMessage =
           result.pagination.total === 0
-            ? "No dishes from open restaurants matched all of your filters."
+            ? (result.noResultsGuidance?.message ??
+              "No dishes from open restaurants matched all of your filters.")
             : `Found ${result.pagination.total} matching dishes.`;
         const combinedMessage = allergenCheck.warningMessage
           ? `${allergenCheck.warningMessage} ${baseMessage}`
@@ -423,6 +424,7 @@ export async function executeAgentTool(
             totalMatches: result.pagination.total,
             clarifyingQuestion: result.parsedIntent.clarifyingQuestion,
             allergenWarning: allergenCheck.warningMessage,
+            noResultsGuidance: result.noResultsGuidance ?? null,
             recommendations: result.recommendations.map((item) => ({
               itemIndex: item.rank,
               dishId: item.dish.id,

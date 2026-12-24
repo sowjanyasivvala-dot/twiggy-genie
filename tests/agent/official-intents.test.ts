@@ -3,6 +3,7 @@ import { handleAgentChat } from "@/agents/agent-handler";
 import { ConversationMemoryStore } from "@/agents/conversation-memory";
 import { GeminiTimeoutError, type GeminiModelClient } from "@/agents/gemini-client";
 import { handleHealthCheck } from "@/app/api/health/route";
+import { recommendFood } from "@/services/recommendation-engine";
 import {
   createOfficialCatalogPrisma,
   runOfficialIntentEvaluation,
@@ -230,5 +231,80 @@ describe("End-to-End AI Scenarios over full official catalog", () => {
     expect(failBody.status).toBe("degraded");
     expect(JSON.stringify(failBody)).not.toContain("secret");
     consoleSpy.mockRestore();
+  });
+
+  it("handles Intent #34 ('a dessert under 150' in Hyderabad) honestly with DB-verified alternatives and anti-hallucination guardrails", async () => {
+    const prisma = createOfficialCatalogPrisma();
+    const memoryStore = new ConversationMemoryStore();
+
+    const rec = await recommendFood(prisma, {
+      query: "a dessert under 150",
+      page: 1,
+      limit: 6,
+      profile: {
+        diet: "veg",
+        allergens: ["tree_nut"],
+        city: "Hyderabad",
+      },
+    });
+
+    expect(rec.status).toBe("no_results");
+    expect(rec.recommendations).toEqual([]);
+    expect(rec.noResultsGuidance).toBeDefined();
+    expect(rec.noResultsGuidance!.message).toContain("Hyderabad");
+    expect(rec.noResultsGuidance!.message).toContain("₹150");
+    expect(rec.noResultsGuidance!.alternatives.length).toBeGreaterThan(0);
+    expect(
+      rec.noResultsGuidance!.alternatives.some(
+        (alt) => alt.city === "Hyderabad" && alt.price >= 184
+      )
+    ).toBe(true);
+    expect(
+      rec.noResultsGuidance!.alternatives.some(
+        (alt) => alt.cuisine === "Desserts" && alt.price <= 150
+      )
+    ).toBe(true);
+
+    // Even if an LLM hallucinates a fake ₹99 price on empty results, response guard overrides with backend DB truth
+    const hallucinatingGemini: GeminiModelClient = {
+      model: "gemini-2.5-flash",
+      generateContent: vi
+        .fn()
+        .mockResolvedValueOnce({
+          functionCalls: [
+            {
+              id: "c34",
+              name: "recommend_dishes",
+              args: { query: "a dessert under 150" },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          text: "Try our imaginary Velvet Cake for ₹99 in Hyderabad!",
+        }),
+    };
+
+    const res = await handleAgentChat(
+      new Request("http://localhost/api/agent/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: "p12_case34",
+          message: "a dessert under 150",
+          profile: {
+            diet: "veg",
+            allergens: ["tree_nut"],
+            city: "Hyderabad",
+          },
+        }),
+      }),
+      { prisma, geminiClient: hallucinatingGemini, memoryStore }
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.recommendations).toEqual([]);
+    expect(body.assistantMessage).not.toContain("₹99");
+    expect(body.assistantMessage).toContain("No open-restaurant dishes");
+    expect(body.assistantMessage).toContain("₹184");
   });
 });

@@ -62,6 +62,7 @@ export interface EvalCaseResult {
   description: string;
   passed: boolean;
   failureReasons: string[];
+  durationMs: number;
   lastResponse: AgentChatResponse | null;
 }
 
@@ -71,6 +72,8 @@ export interface EvalRunSummary {
   passed: number;
   failed: number;
   passRate: number;
+  totalDurationMs: number;
+  avgDurationMs: number;
   results: EvalCaseResult[];
 }
 
@@ -339,6 +342,7 @@ export async function runEvaluations(options?: {
   const results: EvalCaseResult[] = [];
 
   for (const scenario of scenarios) {
+    const startedAt = Date.now();
     const sessionId = `eval_${scenario.id}`;
     let lastResponse: AgentChatResponse | null = null;
     const failureReasons: string[] = [];
@@ -382,6 +386,7 @@ export async function runEvaluations(options?: {
       description: scenario.description,
       passed: failureReasons.length === 0,
       failureReasons,
+      durationMs: Date.now() - startedAt,
       lastResponse,
     });
   }
@@ -390,6 +395,8 @@ export async function runEvaluations(options?: {
   const total = results.length;
   const failed = total - passed;
   const passRate = total === 0 ? 0 : Number(((passed / total) * 100).toFixed(2));
+  const totalDurationMs = results.reduce((sum, r) => sum + r.durationMs, 0);
+  const avgDurationMs = total === 0 ? 0 : Math.round(totalDurationMs / total);
 
   return {
     mode,
@@ -397,6 +404,8 @@ export async function runEvaluations(options?: {
     passed,
     failed,
     passRate,
+    totalDurationMs,
+    avgDurationMs,
     results,
   };
 }
@@ -418,7 +427,7 @@ async function main() {
   const summary = await runEvaluations({ mode });
 
   console.log(
-    `Twiggy Genie Evaluations (${summary.mode} mode): ${summary.passed}/${summary.total} passed (${summary.passRate}%)`
+    `Twiggy Genie Evaluations (${summary.mode} mode): ${summary.passed}/${summary.total} passed (${summary.passRate}%) | total=${summary.totalDurationMs}ms avg=${summary.avgDurationMs}ms`
   );
 
   const failedCases = summary.results.filter((r) => !r.passed);

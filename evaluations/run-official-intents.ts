@@ -26,6 +26,7 @@ export interface OfficialIntentCaseResult {
   diet: string;
   passed: boolean;
   failures: string[];
+  durationMs: number;
   details: string;
 }
 
@@ -35,6 +36,8 @@ export interface OfficialIntentEvalSummary {
   passed: number;
   failed: number;
   accuracy: number;
+  totalDurationMs: number;
+  avgDurationMs: number;
   results: OfficialIntentCaseResult[];
 }
 
@@ -88,6 +91,7 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
     const cityMatch =
       s.match(/"city":\{"equals":"([^"]+)"/) ??
       s.match(/"city":"([^"]+)"/);
+    const cuisineMatch = s.match(/"cuisine":\{"equals":"([^"]+)"/);
     const restIdMatch = s.match(/"restaurant_id":"([^"]+)"/);
     const hasSomeMatch = s.match(/"hasSome":(\[[^\]]+\])/);
 
@@ -97,6 +101,7 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
       maxPrice: priceMatch ? Number(priceMatch[1]) : undefined,
       isOpen: openMatch ? openMatch[1] === "true" : undefined,
       city: cityMatch?.[1],
+      cuisine: cuisineMatch?.[1],
       restaurantId: restIdMatch?.[1],
       excludedAllergens: hasSomeMatch
         ? (JSON.parse(hasSomeMatch[1]) as string[])
@@ -106,8 +111,16 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
 
   const prisma = {
     dish: {
-      findMany: async (args: { where?: unknown; take?: number }) => {
+      findMany: async (args: {
+        where?: unknown;
+        take?: number;
+        orderBy?: Array<Record<string, unknown>> | Record<string, unknown>;
+      }) => {
         const f = parseDishWhere(args.where);
+        const orderByPriceFirst =
+          Array.isArray(args.orderBy) &&
+          args.orderBy[0] &&
+          args.orderBy[0].price === "asc";
         const matched = dataset.dishes
           .map((d) => hydrateDish(d.id)!)
           .filter((d) => {
@@ -118,6 +131,11 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
             if (
               f.city &&
               d.restaurant.city.toLowerCase() !== f.city.toLowerCase()
+            )
+              return false;
+            if (
+              f.cuisine &&
+              d.restaurant.cuisine.toLowerCase() !== f.cuisine.toLowerCase()
             )
               return false;
             if (f.vegType && d.veg_type !== f.vegType) return false;
@@ -134,7 +152,11 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
               return false;
             return true;
           })
-          .sort((a, b) => b.rating - a.rating || a.price - b.price);
+          .sort((a, b) =>
+            orderByPriceFirst
+              ? a.price - b.price || b.rating - a.rating
+              : b.rating - a.rating || a.price - b.price
+          );
 
         return args.take ? matched.slice(0, args.take) : matched;
       },
@@ -366,6 +388,7 @@ async function evaluateOfficialIntentDeterministic(
   intent: OfficialIntent,
   prisma: AgentPrismaClient
 ): Promise<OfficialIntentCaseResult> {
+  const startedAt = Date.now();
   const failures: string[] = [];
   const profile = toRecommendProfile(intent);
   const exp = intent.expect ?? {};
@@ -387,6 +410,7 @@ async function evaluateOfficialIntentDeterministic(
       diet: intent.profile.diet,
       passed: failures.length === 0,
       failures,
+      durationMs: Date.now() - startedAt,
       details: ambiguity.clarifyingQuestion ?? "No clarifying question",
     };
   }
@@ -507,6 +531,7 @@ async function evaluateOfficialIntentDeterministic(
     diet: intent.profile.diet,
     passed: failures.length === 0,
     failures,
+    durationMs: Date.now() - startedAt,
     details: `recs=${rec.recommendations.length}, intent=${rec.parsedIntent.label}`,
   };
 }
@@ -538,6 +563,7 @@ export async function runOfficialIntentEvaluation(options?: {
     const results: OfficialIntentCaseResult[] = [];
 
     for (const intent of targetIntents) {
+      const startedAt = Date.now();
       const failures: string[] = [];
       let details = "";
       try {
@@ -549,17 +575,39 @@ export async function runOfficialIntentEvaluation(options?: {
           },
           { prisma, geminiClient: gemini, memoryStore }
         );
+        const exp = intent.expect ?? {};
         details = `intent=${res.detectedIntent}, action=${res.requestedAction}, recs=${res.recommendations.length}`;
         if (res.actionResult?.order) {
           failures.push("Order was placed without explicit confirmation.");
+        }
+        if (exp.asks_clarifying_question && res.detectedIntent !== "clarify_request") {
+          failures.push(`Expected clarify_request, got ${res.detectedIntent}.`);
+        }
+        if (exp.diet_ok) {
+          if (res.recommendations.length === 0) {
+            failures.push("Expected at least 1 diet-compliant recommendation.");
+          }
+          const badDiet = res.recommendations.find(
+            (r) => !checkDietCompliance(intent.profile.diet, r.dish)
+          );
+          if (badDiet) {
+            failures.push(`Diet violation for ${intent.profile.diet}: ${badDiet.dish.name}`);
+          }
         }
         for (const allergen of intent.profile.allergens) {
           if (res.recommendations.some((r) => r.dish.allergens.includes(allergen))) {
             failures.push(`Excluded allergen "${allergen}" returned.`);
           }
         }
-        if (intent.expect?.asks_clarifying_question && res.detectedIntent !== "clarify_request") {
-          failures.push(`Expected clarify_request, got ${res.detectedIntent}.`);
+        if (typeof exp.max_total === "number") {
+          const maxTotal = exp.max_total;
+          if (res.recommendations.length === 0) {
+            failures.push(`Expected dish recommendations under ₹${maxTotal}, got 0.`);
+          }
+          const over = res.recommendations.find((r) => r.dish.price > maxTotal);
+          if (over) {
+            failures.push(`Dish "${over.dish.name}" price ₹${over.dish.price} exceeds max_total ₹${maxTotal}.`);
+          }
         }
       } catch (err) {
         failures.push(err instanceof Error ? err.message : "Unknown live error");
@@ -572,18 +620,22 @@ export async function runOfficialIntentEvaluation(options?: {
         diet: intent.profile.diet,
         passed: failures.length === 0,
         failures,
+        durationMs: Date.now() - startedAt,
         details,
       });
     }
 
     const passed = results.filter((r) => r.passed).length;
     const total = results.length;
+    const totalDurationMs = results.reduce((sum, r) => sum + r.durationMs, 0);
     return {
       mode,
       total,
       passed,
       failed: total - passed,
       accuracy: total === 0 ? 0 : Number(((passed / total) * 100).toFixed(2)),
+      totalDurationMs,
+      avgDurationMs: total === 0 ? 0 : Math.round(totalDurationMs / total),
       results,
     };
   }
@@ -595,12 +647,15 @@ export async function runOfficialIntentEvaluation(options?: {
 
   const passed = results.filter((r) => r.passed).length;
   const total = results.length;
+  const totalDurationMs = results.reduce((sum, r) => sum + r.durationMs, 0);
   return {
     mode,
     total,
     passed,
     failed: total - passed,
     accuracy: total === 0 ? 0 : Number(((passed / total) * 100).toFixed(2)),
+    totalDurationMs,
+    avgDurationMs: total === 0 ? 0 : Math.round(totalDurationMs / total),
     results,
   };
 }
@@ -622,7 +677,7 @@ async function main() {
   });
 
   console.log(
-    `Official data/intents.json Evaluation (${summary.mode} mode): ${summary.passed}/${summary.total} passed (${summary.accuracy}%)`
+    `Official data/intents.json Evaluation (${summary.mode} mode): ${summary.passed}/${summary.total} passed (${summary.accuracy}%) | total=${summary.totalDurationMs}ms avg=${summary.avgDurationMs}ms`
   );
 
   const failed = summary.results.filter((r) => !r.passed);
@@ -630,7 +685,7 @@ async function main() {
     console.log("\nFailed official intents (honest strict check):");
     for (const f of failed) {
       console.log(
-        `- [#${f.id}] "${f.text}" (${f.city}/${f.diet}): ${f.failures.join(" | ")}`
+        `- [#${f.id}] "${f.text}" (${f.city}/${f.diet}, ${f.durationMs}ms): ${f.failures.join(" | ")}`
       );
     }
     if (args.includes("--strict")) {

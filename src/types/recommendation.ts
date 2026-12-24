@@ -71,6 +71,21 @@ export interface RecommendationPagination {
   totalPages: number;
 }
 
+export interface NoResultsAlternative {
+  dishId: string;
+  dishName: string;
+  restaurantId: string;
+  restaurantName: string;
+  city: string;
+  cuisine: string;
+  price: number;
+}
+
+export interface NoResultsGuidance {
+  message: string;
+  alternatives: NoResultsAlternative[];
+}
+
 export interface RecommendResponse {
   status: "ok" | "ambiguous" | "no_results";
   query: string;
@@ -78,4 +93,5 @@ export interface RecommendResponse {
   extractedPreferences: ExtractedPreferences;
   recommendations: RecommendationItem[];
   pagination: RecommendationPagination;
+  noResultsGuidance?: NoResultsGuidance;
 }
