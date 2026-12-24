@@ -14,7 +14,8 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "mcp:start": "tsx src/mcp/stdio.ts"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

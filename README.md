@@ -46,7 +46,9 @@ Under active development for the India AI Open competition.
 
 ## Getting Started
 
-Setup instructions will be added as implementation progresses.
+- Run the Next.js development server: `npm run dev`
+- Run the test suite: `npm run test`
+- Start the standalone MCP stdio server: `npm run mcp:start` (see [docs/mcp.md](docs/mcp.md) for tool schemas, inspection, and client setup)
 
 ## Team
 

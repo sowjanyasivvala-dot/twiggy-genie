@@ -113,6 +113,16 @@ export const RemoveFromCartArgsSchema = z
 export const PlaceOrderArgsSchema = z
   .object({
     confirmed: z.boolean().optional().default(false),
+    idempotencyKey: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .regex(
+        /^[a-zA-Z0-9_.:-]+$/,
+        "Idempotency key contains unsupported characters."
+      )
+      .optional(),
     customerName: z.string().trim().min(1).max(100).optional(),
     deliveryAddress: z.string().trim().min(1).max(300).optional(),
     notes: z.string().trim().max(300).optional(),

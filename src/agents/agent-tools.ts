@@ -49,6 +49,7 @@ export interface ToolExecutionContext {
   session: AgentSessionState;
   userMessage: string;
   confirmOrderFlag?: boolean;
+  isDirectMcpCall?: boolean;
   userProfile?: RecommendRequest["profile"];
 }
 
@@ -209,6 +210,9 @@ function isUserConfirmingOrder(ctx: ToolExecutionContext, argConfirmed: boolean)
   }
   if (!ctx.session.pendingOrderConfirmation) {
     return false;
+  }
+  if (ctx.isDirectMcpCall) {
+    return argConfirmed;
   }
   return argConfirmed && EXPLICIT_CONFIRMATION_REGEX.test(ctx.userMessage);
 }
@@ -632,6 +636,7 @@ export async function executeAgentTool(
         }
 
         const order = await createOrder(ctx.prisma, ctx.session.sessionId, {
+          idempotencyKey: parsed.data.idempotencyKey,
           customerName: parsed.data.customerName,
           deliveryAddress: parsed.data.deliveryAddress,
           notes: parsed.data.notes,

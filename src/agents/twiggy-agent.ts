@@ -1,5 +1,5 @@
 import type { Content } from "@google/genai";
-import { executeAgentTool, type AgentPrismaClient } from "@/agents/agent-tools";
+import type { AgentPrismaClient } from "@/agents/agent-tools";
 import {
   getAgentMemoryStore,
   type AgentSessionState,
@@ -16,6 +16,10 @@ import {
   TWIGGY_SYSTEM_PROMPT,
 } from "@/agents/system-prompt";
 import { AGENT_TOOL_DECLARATIONS } from "@/agents/tool-declarations";
+import {
+  createTwiggyMcpClient,
+  type TwiggyMcpToolClient,
+} from "@/mcp/client";
 import type { AgentChatRequest } from "@/schemas/agent";
 import type { AgentActionResult, AgentChatResponse } from "@/types/agent";
 import type { RecommendationItem } from "@/types/recommendation";
@@ -38,6 +42,7 @@ export interface RunAgentDependencies {
   prisma: AgentPrismaClient;
   geminiClient?: GeminiModelClient;
   memoryStore?: ConversationMemoryStore;
+  mcpClient?: TwiggyMcpToolClient;
 }
 
 function buildSessionContextNote(session: AgentSessionState): string {
@@ -124,39 +129,64 @@ export async function runTwiggyAgentTurn(
 
   // Deterministic confirmation shortcut when user explicitly confirms via UI button.
   if (request.confirmOrder === true && session.pendingOrderConfirmation) {
-    const outcome = await executeAgentTool(
-      "place_order",
-      { confirmed: true },
-      {
+    const ownedMcpClient =
+      deps.mcpClient ??
+      (await createTwiggyMcpClient({
+        sessionId: request.sessionId,
         prisma: deps.prisma,
-        session,
-        userMessage: request.message,
-        confirmOrderFlag: true,
-        userProfile: request.profile,
+        memoryStore,
+        getTurnContext: () => ({
+          userMessage: request.message,
+          confirmOrderFlag: true,
+          isDirectMcpCall: false,
+          userProfile: request.profile,
+        }),
+      }));
+
+    try {
+      const outcome = await ownedMcpClient.callTool("place_order", {
+        confirmed: true,
+      });
+
+      const assistantMessage =
+        outcome.actionResult.status === "ok" && outcome.actionResult.order
+          ? `Order ${outcome.actionResult.order.id} is confirmed for ₹${outcome.actionResult.order.total}. Estimated delivery ETA: ${outcome.actionResult.order.estimatedEtaMinutes} mins.`
+          : (outcome.actionResult.message ?? "Could not place order.");
+
+      memoryStore.appendTurn(request.sessionId, "user", request.message);
+      memoryStore.appendTurn(request.sessionId, "model", assistantMessage);
+
+      return {
+        sessionId: request.sessionId,
+        assistantMessage,
+        detectedIntent: outcome.detectedIntent,
+        recommendations: [],
+        requestedAction: "place_order",
+        actionResult: outcome.actionResult,
+        requiresConfirmation: outcome.requiresConfirmation,
+        error: null,
+      };
+    } finally {
+      if (!deps.mcpClient) {
+        await ownedMcpClient.close();
       }
-    );
-
-    const assistantMessage =
-      outcome.actionResult.status === "ok" && outcome.actionResult.order
-        ? `Order ${outcome.actionResult.order.id} is confirmed for ₹${outcome.actionResult.order.total}. Estimated delivery ETA: ${outcome.actionResult.order.estimatedEtaMinutes} mins.`
-        : (outcome.actionResult.message ?? "Could not place order.");
-
-    memoryStore.appendTurn(request.sessionId, "user", request.message);
-    memoryStore.appendTurn(request.sessionId, "model", assistantMessage);
-
-    return {
-      sessionId: request.sessionId,
-      assistantMessage,
-      detectedIntent: outcome.detectedIntent,
-      recommendations: [],
-      requestedAction: "place_order",
-      actionResult: outcome.actionResult,
-      requiresConfirmation: outcome.requiresConfirmation,
-      error: null,
-    };
+    }
   }
 
   const gemini = deps.geminiClient ?? createGeminiClient();
+  const mcpClient =
+    deps.mcpClient ??
+    (await createTwiggyMcpClient({
+      sessionId: request.sessionId,
+      prisma: deps.prisma,
+      memoryStore,
+      getTurnContext: () => ({
+        userMessage: request.message,
+        confirmOrderFlag: request.confirmOrder,
+        isDirectMcpCall: false,
+        userProfile: request.profile,
+      }),
+    }));
   const contents = buildConversationContents(session, request.message);
 
   let detectedIntent = "general_food_assistance";
@@ -166,83 +196,87 @@ export async function runTwiggyAgentTurn(
   let requiresConfirmation = false;
   let finalText = "";
 
-  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
-    let response;
-    try {
-      response = await gemini.generateContent({
-        model: gemini.model,
-        contents,
-        config: {
-          systemInstruction: TWIGGY_SYSTEM_PROMPT,
-          tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
-          temperature: 0.2,
-        },
+  try {
+    for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
+      let response;
+      try {
+        response = await gemini.generateContent({
+          model: gemini.model,
+          contents,
+          config: {
+            systemInstruction: TWIGGY_SYSTEM_PROMPT,
+            tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
+            temperature: 0.2,
+          },
+        });
+      } catch (error) {
+        if (error instanceof GeminiConfigError) {
+          throw error;
+        }
+        const safeError =
+          error instanceof Error
+            ? redactSensitiveOutput(
+                error.message.replace(/:\/\/[^@]+@/g, "://***@")
+              )
+            : "Unknown Gemini error";
+        console.error("Gemini API error:", safeError);
+        throw new AgentUpstreamError(
+          "GEMINI_API_ERROR",
+          "The AI assistant could not reach Gemini right now. Please try again shortly."
+        );
+      }
+
+      const calls = response.functionCalls;
+      if (!calls || calls.length === 0) {
+        finalText = (response.text ?? "").trim();
+        break;
+      }
+
+      const modelContent = response.candidates?.[0]?.content ?? {
+        role: "model",
+        parts: calls.map((fc) => ({ functionCall: fc })),
+      };
+      contents.push(modelContent);
+
+      const responseParts = [];
+      for (const call of calls) {
+        const toolName = call.name ?? "";
+        const rawArgs =
+          call.args && typeof call.args === "object" && !Array.isArray(call.args)
+            ? (call.args as Record<string, unknown>)
+            : {};
+        const outcome = await mcpClient.callTool(toolName, rawArgs);
+
+        requestedAction = outcome.toolName;
+        actionResult = outcome.actionResult;
+        if (outcome.detectedIntent !== "tool_error") {
+          detectedIntent = outcome.detectedIntent;
+        }
+        if (outcome.recommendations) {
+          recommendations = outcome.recommendations;
+        }
+        if (outcome.requiresConfirmation) {
+          requiresConfirmation = true;
+        }
+
+        responseParts.push({
+          functionResponse: {
+            ...(call.id ? { id: call.id } : {}),
+            name: outcome.toolName,
+            response: { output: outcome.llmPayload },
+          },
+        });
+      }
+
+      contents.push({
+        role: "user",
+        parts: responseParts,
       });
-    } catch (error) {
-      if (error instanceof GeminiConfigError) {
-        throw error;
-      }
-      const safeError =
-        error instanceof Error
-          ? redactSensitiveOutput(
-              error.message.replace(/:\/\/[^@]+@/g, "://***@")
-            )
-          : "Unknown Gemini error";
-      console.error("Gemini API error:", safeError);
-      throw new AgentUpstreamError(
-        "GEMINI_API_ERROR",
-        "The AI assistant could not reach Gemini right now. Please try again shortly."
-      );
     }
-
-    const calls = response.functionCalls;
-    if (!calls || calls.length === 0) {
-      finalText = (response.text ?? "").trim();
-      break;
+  } finally {
+    if (!deps.mcpClient) {
+      await mcpClient.close();
     }
-
-    const modelContent = response.candidates?.[0]?.content ?? {
-      role: "model",
-      parts: calls.map((fc) => ({ functionCall: fc })),
-    };
-    contents.push(modelContent);
-
-    const responseParts = [];
-    for (const call of calls) {
-      const toolName = call.name ?? "";
-      const outcome = await executeAgentTool(toolName, call.args ?? {}, {
-        prisma: deps.prisma,
-        session,
-        userMessage: request.message,
-        confirmOrderFlag: request.confirmOrder,
-        userProfile: request.profile,
-      });
-
-      requestedAction = outcome.toolName;
-      actionResult = outcome.actionResult;
-      if (outcome.detectedIntent !== "tool_error") {
-        detectedIntent = outcome.detectedIntent;
-      }
-      if (outcome.recommendations) {
-        recommendations = outcome.recommendations;
-      }
-      if (outcome.requiresConfirmation) {
-        requiresConfirmation = true;
-      }
-
-      responseParts.push({
-        functionResponse: {
-          ...(call.id ? { id: call.id } : {}),
-          name: outcome.toolName,
-          response: { output: outcome.llmPayload },
-        },
-      });
-    }
-
-    contents.push({
-      role: "user",
-      parts: responseParts,
-    });
   }
 
   if (!finalText) {
