@@ -20,7 +20,7 @@ export interface SeedClient {
       update: Omit<OfficialDish, "id">;
     }) => Promise<unknown>;
   };
-  $transaction: <T>(operations: Promise<T>[]) => Promise<T[]>;
+  $transaction?: <T>(operations: Promise<T>[]) => Promise<T[]>;
 }
 
 export interface SeedSummary {
@@ -30,7 +30,7 @@ export interface SeedSummary {
   errors: string[];
 }
 
-const BATCH_SIZE = 100;
+const BATCH_SIZE = 15;
 
 function chunkArray<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
@@ -59,7 +59,7 @@ export async function seedDatabase(
 
   // Insert/update all restaurants before dishes to satisfy foreign key constraints.
   for (const batch of chunkArray(restaurants, BATCH_SIZE)) {
-    await prisma.$transaction(
+    await Promise.all(
       batch.map((restaurant) => {
         const { id, ...fields } = restaurant;
         return prisma.restaurant.upsert({
@@ -72,7 +72,7 @@ export async function seedDatabase(
   }
 
   for (const batch of chunkArray(dishes, BATCH_SIZE)) {
-    await prisma.$transaction(
+    await Promise.all(
       batch.map((dish) => {
         const { id, ...fields } = dish;
         return prisma.dish.upsert({
