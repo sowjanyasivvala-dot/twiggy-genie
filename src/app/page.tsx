@@ -17,7 +17,7 @@ export default function Home() {
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-medium text-orange-700">
             <span className="h-2 w-2 rounded-full bg-orange-500" />
-            Commerce &amp; Recommendations Live
+            AI Agent &amp; Commerce Live
           </span>
         </div>
       </header>

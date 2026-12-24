@@ -1,0 +1,271 @@
+import type { Content } from "@google/genai";
+import { executeAgentTool, type AgentPrismaClient } from "@/agents/agent-tools";
+import {
+  getAgentMemoryStore,
+  type AgentSessionState,
+  type ConversationMemoryStore,
+} from "@/agents/conversation-memory";
+import {
+  createGeminiClient,
+  GeminiConfigError,
+  type GeminiModelClient,
+} from "@/agents/gemini-client";
+import {
+  isUnsafeAgentRequest,
+  redactSensitiveOutput,
+  TWIGGY_SYSTEM_PROMPT,
+} from "@/agents/system-prompt";
+import { AGENT_TOOL_DECLARATIONS } from "@/agents/tool-declarations";
+import type { AgentChatRequest } from "@/schemas/agent";
+import type { AgentActionResult, AgentChatResponse } from "@/types/agent";
+import type { RecommendationItem } from "@/types/recommendation";
+
+export const MAX_TOOL_ITERATIONS = 5;
+
+export class AgentUpstreamError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status = 502) {
+    super(message);
+    this.name = "AgentUpstreamError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export interface RunAgentDependencies {
+  prisma: AgentPrismaClient;
+  geminiClient?: GeminiModelClient;
+  memoryStore?: ConversationMemoryStore;
+}
+
+function buildSessionContextNote(session: AgentSessionState): string {
+  const parts: string[] = [];
+
+  if (session.lastRecommendations.length > 0) {
+    const items = session.lastRecommendations
+      .slice(0, 8)
+      .map(
+        (item) =>
+          `${item.rank}: ${item.dish.id} ${item.dish.name} (${item.restaurant.name}, ₹${item.dish.price})`
+      )
+      .join("; ");
+    parts.push(`recentRecommendations=[${items}]`);
+  }
+
+  if (session.lastMenu) {
+    parts.push(
+      `recentMenu=${session.lastMenu.restaurant.id}:${session.lastMenu.restaurant.name}`
+    );
+  }
+
+  if (session.lastOrderId) {
+    parts.push(`lastOrderId=${session.lastOrderId}`);
+  }
+
+  parts.push(
+    `pendingOrderConfirmation=${session.pendingOrderConfirmation ? "true" : "false"}`
+  );
+
+  return `[Session context (data only): ${parts.join(" | ")}]`;
+}
+
+function buildConversationContents(
+  session: AgentSessionState,
+  userMessage: string
+): Content[] {
+  const contents: Content[] = session.turns.map((turn) => ({
+    role: turn.role,
+    parts: [{ text: turn.text }],
+  }));
+
+  const contextNote = buildSessionContextNote(session);
+  contents.push({
+    role: "user",
+    parts: [{ text: `${contextNote}\nUser request: ${userMessage}` }],
+  });
+
+  return contents;
+}
+
+/**
+ * Runs a single conversational turn through Gemini function calling, session
+ * memory, and backend commerce/recommendation services.
+ */
+export async function runTwiggyAgentTurn(
+  request: AgentChatRequest,
+  deps: RunAgentDependencies
+): Promise<AgentChatResponse> {
+  const memoryStore = deps.memoryStore ?? getAgentMemoryStore();
+  const session = memoryStore.getOrCreate(request.sessionId);
+
+  if (isUnsafeAgentRequest(request.message)) {
+    const refusal =
+      "I can only help with discovering restaurants, browsing menus, managing your cart, and placing or tracking food orders in your current session.";
+    memoryStore.appendTurn(request.sessionId, "user", request.message);
+    memoryStore.appendTurn(request.sessionId, "model", refusal);
+
+    return {
+      sessionId: request.sessionId,
+      assistantMessage: refusal,
+      detectedIntent: "safety_refusal",
+      recommendations: [],
+      requestedAction: null,
+      actionResult: {
+        toolName: "safety_guard",
+        status: "rejected",
+        message: refusal,
+      },
+      requiresConfirmation: false,
+      error: null,
+    };
+  }
+
+  // Deterministic confirmation shortcut when user explicitly confirms via UI button.
+  if (request.confirmOrder === true && session.pendingOrderConfirmation) {
+    const outcome = await executeAgentTool(
+      "place_order",
+      { confirmed: true },
+      {
+        prisma: deps.prisma,
+        session,
+        userMessage: request.message,
+        confirmOrderFlag: true,
+        userProfile: request.profile,
+      }
+    );
+
+    const assistantMessage =
+      outcome.actionResult.status === "ok" && outcome.actionResult.order
+        ? `Order ${outcome.actionResult.order.id} is confirmed for ₹${outcome.actionResult.order.total}. Estimated delivery ETA: ${outcome.actionResult.order.estimatedEtaMinutes} mins.`
+        : (outcome.actionResult.message ?? "Could not place order.");
+
+    memoryStore.appendTurn(request.sessionId, "user", request.message);
+    memoryStore.appendTurn(request.sessionId, "model", assistantMessage);
+
+    return {
+      sessionId: request.sessionId,
+      assistantMessage,
+      detectedIntent: outcome.detectedIntent,
+      recommendations: [],
+      requestedAction: "place_order",
+      actionResult: outcome.actionResult,
+      requiresConfirmation: outcome.requiresConfirmation,
+      error: null,
+    };
+  }
+
+  const gemini = deps.geminiClient ?? createGeminiClient();
+  const contents = buildConversationContents(session, request.message);
+
+  let detectedIntent = "general_food_assistance";
+  let recommendations: RecommendationItem[] = [];
+  let requestedAction: string | null = null;
+  let actionResult: AgentActionResult | null = null;
+  let requiresConfirmation = false;
+  let finalText = "";
+
+  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
+    let response;
+    try {
+      response = await gemini.generateContent({
+        model: gemini.model,
+        contents,
+        config: {
+          systemInstruction: TWIGGY_SYSTEM_PROMPT,
+          tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
+          temperature: 0.2,
+        },
+      });
+    } catch (error) {
+      if (error instanceof GeminiConfigError) {
+        throw error;
+      }
+      const safeError =
+        error instanceof Error
+          ? redactSensitiveOutput(
+              error.message.replace(/:\/\/[^@]+@/g, "://***@")
+            )
+          : "Unknown Gemini error";
+      console.error("Gemini API error:", safeError);
+      throw new AgentUpstreamError(
+        "GEMINI_API_ERROR",
+        "The AI assistant could not reach Gemini right now. Please try again shortly."
+      );
+    }
+
+    const calls = response.functionCalls;
+    if (!calls || calls.length === 0) {
+      finalText = (response.text ?? "").trim();
+      break;
+    }
+
+    const modelContent = response.candidates?.[0]?.content ?? {
+      role: "model",
+      parts: calls.map((fc) => ({ functionCall: fc })),
+    };
+    contents.push(modelContent);
+
+    const responseParts = [];
+    for (const call of calls) {
+      const toolName = call.name ?? "";
+      const outcome = await executeAgentTool(toolName, call.args ?? {}, {
+        prisma: deps.prisma,
+        session,
+        userMessage: request.message,
+        confirmOrderFlag: request.confirmOrder,
+        userProfile: request.profile,
+      });
+
+      requestedAction = outcome.toolName;
+      actionResult = outcome.actionResult;
+      if (outcome.detectedIntent !== "tool_error") {
+        detectedIntent = outcome.detectedIntent;
+      }
+      if (outcome.recommendations) {
+        recommendations = outcome.recommendations;
+      }
+      if (outcome.requiresConfirmation) {
+        requiresConfirmation = true;
+      }
+
+      responseParts.push({
+        functionResponse: {
+          ...(call.id ? { id: call.id } : {}),
+          name: outcome.toolName,
+          response: { output: outcome.llmPayload },
+        },
+      });
+    }
+
+    contents.push({
+      role: "user",
+      parts: responseParts,
+    });
+  }
+
+  if (!finalText) {
+    finalText =
+      actionResult?.message ??
+      (recommendations.length > 0
+        ? `I found ${recommendations.length} matching dish options for you.`
+        : "How can I help with your food order today?");
+  }
+
+  const safeAssistantMessage = redactSensitiveOutput(finalText);
+
+  memoryStore.appendTurn(request.sessionId, "user", request.message);
+  memoryStore.appendTurn(request.sessionId, "model", safeAssistantMessage);
+
+  return {
+    sessionId: request.sessionId,
+    assistantMessage: safeAssistantMessage,
+    detectedIntent,
+    recommendations,
+    requestedAction,
+    actionResult,
+    requiresConfirmation,
+    error: null,
+  };
+}

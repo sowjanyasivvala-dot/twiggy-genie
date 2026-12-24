@@ -1,16 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Store } from "lucide-react";
+import { Bot, Sparkles, Store } from "lucide-react";
+import { AgentChat } from "@/components/agent/AgentChat";
 import { CartPanel } from "@/components/commerce/CartPanel";
 import { CartProvider, useCart } from "@/components/commerce/CartProvider";
 import { RestaurantExplorer } from "@/components/commerce/RestaurantExplorer";
 import { RecommendationExplorer } from "@/components/recommendation/RecommendationExplorer";
 
-type WorkspaceTab = "recommend" | "restaurants";
+type WorkspaceTab = "chat" | "recommend" | "restaurants";
 
 function WorkspaceContent() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("recommend");
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
   const { cart } = useCart();
 
   return (
@@ -19,8 +20,22 @@ function WorkspaceContent() {
         <div
           role="tablist"
           aria-label="Discovery modes"
-          className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 shadow-xs"
+          className="inline-flex flex-wrap rounded-xl border border-neutral-200 bg-white p-1 shadow-xs"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "chat"}
+            onClick={() => setActiveTab("chat")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeTab === "chat"
+                ? "bg-orange-500 text-white"
+                : "text-neutral-700 hover:bg-neutral-50"
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            AI Chat Assistant
+          </button>
           <button
             type="button"
             role="tab"
@@ -59,7 +74,9 @@ function WorkspaceContent() {
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0">
-          {activeTab === "recommend" ? (
+          {activeTab === "chat" ? (
+            <AgentChat />
+          ) : activeTab === "recommend" ? (
             <RecommendationExplorer />
           ) : (
             <RestaurantExplorer />

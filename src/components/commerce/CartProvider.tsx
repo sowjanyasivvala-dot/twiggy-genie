@@ -60,6 +60,8 @@ interface CartContextValue {
   clearCart: () => Promise<boolean>;
   placeOrder: (payload: PlaceOrderPayload) => Promise<OrderView | null>;
   refreshOrderStatus: (orderId: string) => Promise<OrderView | null>;
+  syncCart: (nextCart: CartSummary) => void;
+  syncOrder: (order: OrderView) => void;
   dismissLastOrder: () => void;
   clearCartError: () => void;
   getDishQuantity: (dishId: string) => number;
@@ -377,6 +379,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
       clearCart,
       placeOrder,
       refreshOrderStatus,
+      syncCart: (nextCart: CartSummary) => {
+        setCart(nextCart);
+        setCartError(null);
+      },
+      syncOrder: (order: OrderView) => {
+        setLastOrder(order);
+        setCart((prev) => ({
+          ...EMPTY_CART,
+          sessionId: prev.sessionId || sessionId || "default",
+        }));
+        setCartError(null);
+      },
       dismissLastOrder: () => setLastOrder(null),
       clearCartError: () => setCartError(null),
       getDishQuantity,

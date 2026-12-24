@@ -1,0 +1,720 @@
+import type { AgentSessionState } from "@/agents/conversation-memory";
+import { sanitizeUntrustedText } from "@/agents/system-prompt";
+import {
+  AGENT_TOOL_NAMES,
+  AddToCartArgsSchema,
+  GetCartArgsSchema,
+  GetOrderStatusArgsSchema,
+  GetRestaurantMenuArgsSchema,
+  PlaceOrderArgsSchema,
+  RecommendDishesArgsSchema,
+  RemoveFromCartArgsSchema,
+  SearchRestaurantsArgsSchema,
+  UpdateCartQuantityArgsSchema,
+  type AgentToolName,
+} from "@/schemas/agent";
+import type { RecommendRequest } from "@/schemas/recommendation";
+import {
+  addToCart,
+  getCart,
+  removeCartItem,
+  updateCartItem,
+  type CartPrismaClient,
+} from "@/services/cart-service";
+import { CommerceServiceError } from "@/services/commerce-helpers";
+import {
+  createOrder,
+  getOrderById,
+  type OrderPrismaClient,
+} from "@/services/order-service";
+import {
+  recommendFood,
+  type RecommendationPrismaClient,
+} from "@/services/recommendation-engine";
+import {
+  getRestaurantMenu,
+  listRestaurants,
+  type RestaurantPrismaClient,
+} from "@/services/restaurant-service";
+import type { AgentActionResult } from "@/types/agent";
+import type { RecommendationItem } from "@/types/recommendation";
+
+export type AgentPrismaClient = RecommendationPrismaClient &
+  RestaurantPrismaClient &
+  CartPrismaClient &
+  OrderPrismaClient;
+
+export interface ToolExecutionContext {
+  prisma: AgentPrismaClient;
+  session: AgentSessionState;
+  userMessage: string;
+  confirmOrderFlag?: boolean;
+  userProfile?: RecommendRequest["profile"];
+}
+
+export interface ToolExecutionOutcome {
+  toolName: string;
+  detectedIntent: string;
+  llmPayload: Record<string, unknown>;
+  recommendations?: RecommendationItem[];
+  actionResult: AgentActionResult;
+  requiresConfirmation: boolean;
+}
+
+const EXPLICIT_CONFIRMATION_REGEX =
+  /\b(yes|confirm|confirmed|confirm\s+order|place\s+(?:the\s+)?order|go\s+ahead|proceed|do\s+it|ok\s+order|okay\s+order)\b/i;
+
+function isAllowedToolName(name: string): name is AgentToolName {
+  return (AGENT_TOOL_NAMES as readonly string[]).includes(name);
+}
+
+function buildContextualProfile(
+  query: string,
+  session: AgentSessionState,
+  explicitProfile?: RecommendRequest["profile"]
+): RecommendRequest["profile"] | undefined {
+  const prev = session.lastPreferences;
+  const hasExplicitDiet =
+    /\b(jain|vegan|non[\s-]?veg(?:etarian)?|vegetarian|pure\s+veg|veg|egg)\b/i.test(
+      query
+    );
+  const hasExplicitCity =
+    /\b(bengaluru|bangalore|blr|mumbai|bombay|new\s+delhi|delhi|ncr|hyderabad|hyd|pune|chennai|madras)\b/i.test(
+      query
+    );
+
+  let inheritedDiet: "veg" | "egg" | "nonveg" | "jain" | undefined;
+  if (!hasExplicitDiet && prev) {
+    if (prev.jainFriendly) inheritedDiet = "jain";
+    else if (prev.vegType) inheritedDiet = prev.vegType;
+  }
+
+  const mergedAllergens = Array.from(
+    new Set([
+      ...(prev?.excludedAllergens ?? []),
+      ...(explicitProfile?.allergens ?? []),
+    ])
+  );
+
+  const city = hasExplicitCity
+    ? explicitProfile?.city
+    : (explicitProfile?.city ?? prev?.city ?? undefined);
+
+  const diet = explicitProfile?.diet ?? inheritedDiet;
+  const maxBudget = explicitProfile?.maxBudget;
+
+  if (!diet && mergedAllergens.length === 0 && !city && maxBudget === undefined) {
+    return undefined;
+  }
+
+  return {
+    ...(diet ? { diet } : {}),
+    ...(mergedAllergens.length > 0 ? { allergens: mergedAllergens } : {}),
+    ...(city ? { city } : {}),
+    ...(maxBudget !== undefined ? { maxBudget } : {}),
+  };
+}
+
+async function resolveDishIdFromContext(
+  prisma: AgentPrismaClient,
+  session: AgentSessionState,
+  ref: { dishId?: string; itemIndex?: number; dishName?: string },
+  preferCart = false
+): Promise<string> {
+  if (ref.dishId) {
+    return ref.dishId;
+  }
+
+  if (preferCart) {
+    const cart = await getCart(prisma, session.sessionId);
+    if (ref.itemIndex !== undefined) {
+      const target = cart.items[ref.itemIndex - 1];
+      if (!target) {
+        throw new CommerceServiceError(
+          404,
+          "CART_ITEM_NOT_FOUND",
+          `There is no item #${ref.itemIndex} in your cart.`
+        );
+      }
+      return target.dishId;
+    }
+
+    if (ref.dishName) {
+      const needle = ref.dishName.toLowerCase();
+      const match = cart.items.find((item) =>
+        item.dish.name.toLowerCase().includes(needle)
+      );
+      if (match) {
+        return match.dishId;
+      }
+    }
+  }
+
+  if (ref.itemIndex !== undefined) {
+    const fromRec = session.lastRecommendations[ref.itemIndex - 1];
+    if (fromRec) {
+      return fromRec.dish.id;
+    }
+    const fromMenu = session.lastMenu?.dishes[ref.itemIndex - 1];
+    if (fromMenu) {
+      return fromMenu.id;
+    }
+    throw new CommerceServiceError(
+      404,
+      "DISH_REFERENCE_NOT_FOUND",
+      `Could not find dish #${ref.itemIndex} in your recent recommendations or menu.`
+    );
+  }
+
+  if (ref.dishName) {
+    const needle = ref.dishName.toLowerCase();
+    const recMatch = session.lastRecommendations.find((item) =>
+      item.dish.name.toLowerCase().includes(needle)
+    );
+    if (recMatch) {
+      return recMatch.dish.id;
+    }
+
+    const menuMatch = session.lastMenu?.dishes.find((dish) =>
+      dish.name.toLowerCase().includes(needle)
+    );
+    if (menuMatch) {
+      return menuMatch.id;
+    }
+
+    const recResult = await recommendFood(prisma, {
+      query: ref.dishName,
+      page: 1,
+      limit: 5,
+    });
+    const exactOrFirst =
+      recResult.recommendations.find((r) =>
+        r.dish.name.toLowerCase().includes(needle)
+      ) ?? recResult.recommendations[0];
+    if (exactOrFirst) {
+      return exactOrFirst.dish.id;
+    }
+  }
+
+  throw new CommerceServiceError(
+    400,
+    "MISSING_DISH_REFERENCE",
+    "Please specify which dish you want by name, item number, or dish ID."
+  );
+}
+
+function isUserConfirmingOrder(ctx: ToolExecutionContext, argConfirmed: boolean): boolean {
+  if (ctx.confirmOrderFlag === true) {
+    return true;
+  }
+  if (!ctx.session.pendingOrderConfirmation) {
+    return false;
+  }
+  return argConfirmed && EXPLICIT_CONFIRMATION_REGEX.test(ctx.userMessage);
+}
+
+/**
+ * Validates and executes an approved food-commerce tool on behalf of the Gemini agent.
+ */
+export async function executeAgentTool(
+  toolName: string,
+  rawArgs: unknown,
+  ctx: ToolExecutionContext
+): Promise<ToolExecutionOutcome> {
+  if (!isAllowedToolName(toolName)) {
+    return {
+      toolName,
+      detectedIntent: "unsupported_action",
+      llmPayload: {
+        error: `Tool "${toolName}" is not permitted.`,
+      },
+      actionResult: {
+        toolName,
+        status: "rejected",
+        message: `Tool "${toolName}" is not an approved Twiggy Genie tool.`,
+      },
+      requiresConfirmation: false,
+    };
+  }
+
+  const normalizedArgs =
+    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+      ? rawArgs
+      : {};
+
+  try {
+    switch (toolName) {
+      case "search_restaurants": {
+        const parsed = SearchRestaurantsArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid restaurant search arguments."
+          );
+        }
+        const res = await listRestaurants(ctx.prisma, {
+          city: parsed.data.city,
+          cuisine: parsed.data.cuisine,
+          search: parsed.data.search,
+          isOpen:
+            parsed.data.isOpen === undefined
+              ? undefined
+              : parsed.data.isOpen
+                ? "true"
+                : "false",
+          priceBand: parsed.data.priceBand,
+          page: 1,
+          limit: parsed.data.limit,
+        });
+
+        const safeRestaurants = res.restaurants.map((r) => ({
+          id: r.id,
+          name: r.name,
+          city: r.city,
+          cuisine: r.cuisine,
+          rating: r.rating,
+          open_hours: r.open_hours,
+          is_open: r.is_open,
+          price_band: r.price_band,
+          dishCount: r.dishCount,
+          untrustedDescriptionData: sanitizeUntrustedText(r.description, 140),
+        }));
+
+        return {
+          toolName,
+          detectedIntent: "search_restaurants",
+          llmPayload: {
+            total: res.pagination.total,
+            restaurants: safeRestaurants,
+          },
+          actionResult: {
+            toolName,
+            status: "ok",
+            restaurants: res.restaurants,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "get_restaurant_menu": {
+        const parsed = GetRestaurantMenuArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid menu arguments."
+          );
+        }
+
+        const menu = await getRestaurantMenu(
+          ctx.prisma,
+          parsed.data.restaurantId,
+          {
+            vegType: parsed.data.vegType,
+            jainFriendly:
+              parsed.data.jainFriendly === undefined
+                ? undefined
+                : parsed.data.jainFriendly
+                  ? "true"
+                  : "false",
+            maxPrice: parsed.data.maxPrice,
+            excludeAllergens: parsed.data.excludeAllergens?.join(","),
+            search: parsed.data.search,
+          }
+        );
+
+        ctx.session.lastMenu = menu;
+        return {
+          toolName,
+          detectedIntent: "get_menu",
+          llmPayload: {
+            restaurant: {
+              id: menu.restaurant.id,
+              name: menu.restaurant.name,
+              city: menu.restaurant.city,
+              cuisine: menu.restaurant.cuisine,
+              is_open: menu.restaurant.is_open,
+              open_hours: menu.restaurant.open_hours,
+              untrustedDescriptionData: sanitizeUntrustedText(
+                menu.restaurant.description,
+                140
+              ),
+            },
+            dishes: menu.dishes.slice(0, 15).map((d, idx) => ({
+              itemIndex: idx + 1,
+              id: d.id,
+              name: d.name,
+              veg_type: d.veg_type,
+              jain_friendly: d.jain_friendly,
+              spice_level: d.spice_level,
+              allergens: d.allergens,
+              price: d.price,
+              prep_minutes: d.prep_minutes,
+              rating: d.rating,
+            })),
+            totalDishes: menu.totalDishes,
+          },
+          actionResult: {
+            toolName,
+            status: "ok",
+            menu,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "recommend_dishes": {
+        const parsed = RecommendDishesArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid recommendation arguments."
+          );
+        }
+
+        const mergedProfile = buildContextualProfile(
+          parsed.data.query,
+          ctx.session,
+          parsed.data.profile ?? ctx.userProfile
+        );
+
+        const result = await recommendFood(ctx.prisma, {
+          query: parsed.data.query,
+          page: 1,
+          limit: parsed.data.limit,
+          profile: mergedProfile,
+        });
+
+        ctx.session.lastQuery = parsed.data.query;
+        ctx.session.lastPreferences = result.extractedPreferences;
+        ctx.session.lastRecommendations = result.recommendations;
+
+        return {
+          toolName,
+          detectedIntent: result.parsedIntent.label,
+          recommendations: result.recommendations,
+          llmPayload: {
+            status: result.status,
+            totalMatches: result.pagination.total,
+            clarifyingQuestion: result.parsedIntent.clarifyingQuestion,
+            recommendations: result.recommendations.map((item) => ({
+              itemIndex: item.rank,
+              dishId: item.dish.id,
+              dishName: item.dish.name,
+              restaurantId: item.restaurant.id,
+              restaurantName: item.restaurant.name,
+              city: item.restaurant.city,
+              cuisine: item.restaurant.cuisine,
+              vegType: item.dish.veg_type,
+              jainFriendly: item.dish.jain_friendly,
+              spiceLevel: item.dish.spice_level,
+              allergens: item.dish.allergens,
+              price: item.dish.price,
+              prepMinutes: item.dish.prep_minutes,
+              rating: item.dish.rating,
+              reason: item.reason,
+            })),
+          },
+          actionResult: {
+            toolName,
+            status: "ok",
+            message: `Found ${result.pagination.total} matching dishes.`,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "get_cart": {
+        const parsed = GetCartArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            "get_cart does not accept arbitrary parameters."
+          );
+        }
+
+        const cart = await getCart(ctx.prisma, ctx.session.sessionId);
+        return {
+          toolName,
+          detectedIntent: "view_cart",
+          llmPayload: { cart },
+          actionResult: {
+            toolName,
+            status: "ok",
+            cart,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "add_to_cart": {
+        const parsed = AddToCartArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid add-to-cart arguments."
+          );
+        }
+
+        const dishId = await resolveDishIdFromContext(
+          ctx.prisma,
+          ctx.session,
+          parsed.data,
+          false
+        );
+
+        const cart = await addToCart(ctx.prisma, ctx.session.sessionId, {
+          dishId,
+          quantity: parsed.data.quantity,
+        });
+        ctx.session.pendingOrderConfirmation = false;
+
+        return {
+          toolName,
+          detectedIntent: "add_to_cart",
+          llmPayload: {
+            addedDishId: dishId,
+            quantityAdded: parsed.data.quantity,
+            cart,
+          },
+          actionResult: {
+            toolName,
+            status: "ok",
+            cart,
+            message: `Added ${parsed.data.quantity} item(s) to cart.`,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "update_cart_quantity": {
+        const parsed = UpdateCartQuantityArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid cart update arguments."
+          );
+        }
+
+        const dishId = await resolveDishIdFromContext(
+          ctx.prisma,
+          ctx.session,
+          parsed.data,
+          true
+        );
+
+        const cart = await updateCartItem(ctx.prisma, ctx.session.sessionId, {
+          dishId,
+          quantity: parsed.data.quantity,
+        });
+        ctx.session.pendingOrderConfirmation = false;
+
+        return {
+          toolName,
+          detectedIntent: "update_cart",
+          llmPayload: { updatedDishId: dishId, cart },
+          actionResult: {
+            toolName,
+            status: "ok",
+            cart,
+            message:
+              parsed.data.quantity === 0
+                ? "Removed item from cart."
+                : `Updated quantity to ${parsed.data.quantity}.`,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "remove_from_cart": {
+        const parsed = RemoveFromCartArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid cart removal arguments."
+          );
+        }
+
+        const dishId = parsed.data.removeAll
+          ? undefined
+          : await resolveDishIdFromContext(
+              ctx.prisma,
+              ctx.session,
+              parsed.data,
+              true
+            );
+
+        const cart = await removeCartItem(
+          ctx.prisma,
+          ctx.session.sessionId,
+          dishId
+        );
+        ctx.session.pendingOrderConfirmation = false;
+
+        return {
+          toolName,
+          detectedIntent: "remove_from_cart",
+          llmPayload: { removedDishId: dishId ?? "ALL", cart },
+          actionResult: {
+            toolName,
+            status: "ok",
+            cart,
+            message: dishId
+              ? "Item removed from cart."
+              : "Cleared all items from cart.",
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "place_order": {
+        const parsed = PlaceOrderArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid place-order arguments."
+          );
+        }
+
+        const currentCart = await getCart(ctx.prisma, ctx.session.sessionId);
+        if (currentCart.items.length === 0) {
+          throw new CommerceServiceError(
+            400,
+            "EMPTY_CART",
+            "Your cart is empty. Add at least one dish before placing an order."
+          );
+        }
+
+        const confirmed = isUserConfirmingOrder(ctx, parsed.data.confirmed);
+        if (!confirmed) {
+          ctx.session.pendingOrderConfirmation = true;
+          const orderPreview = {
+            itemCount: currentCart.itemCount,
+            subtotal: currentCart.subtotal,
+            deliveryFee: currentCart.deliveryFee,
+            total: currentCart.total,
+            currency: "INR" as const,
+            items: currentCart.items.map((item) => ({
+              dishId: item.dishId,
+              dishName: item.dish.name,
+              restaurantName: item.restaurant.name,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              lineTotal: item.lineTotal,
+            })),
+          };
+
+          return {
+            toolName,
+            detectedIntent: "place_order_confirmation_required",
+            llmPayload: {
+              confirmationRequired: true,
+              orderPreview,
+              instruction:
+                "Ask the user to explicitly confirm this order summary before placing the order.",
+            },
+            actionResult: {
+              toolName,
+              status: "needs_confirmation",
+              cart: currentCart,
+              orderPreview,
+              message: `Order total is ₹${currentCart.total}. Please confirm to place your order.`,
+            },
+            requiresConfirmation: true,
+          };
+        }
+
+        const order = await createOrder(ctx.prisma, ctx.session.sessionId, {
+          customerName: parsed.data.customerName,
+          deliveryAddress: parsed.data.deliveryAddress,
+          notes: parsed.data.notes,
+        });
+        ctx.session.pendingOrderConfirmation = false;
+        ctx.session.lastOrderId = order.id;
+
+        return {
+          toolName,
+          detectedIntent: "place_order",
+          llmPayload: {
+            confirmationRequired: false,
+            order,
+          },
+          actionResult: {
+            toolName,
+            status: "ok",
+            order,
+            message: `Order ${order.id} confirmed for ₹${order.total}.`,
+          },
+          requiresConfirmation: false,
+        };
+      }
+
+      case "get_order_status": {
+        const parsed = GetOrderStatusArgsSchema.safeParse(normalizedArgs);
+        if (!parsed.success) {
+          throw new CommerceServiceError(
+            400,
+            "INVALID_TOOL_ARGS",
+            parsed.error.issues[0]?.message ?? "Invalid order status arguments."
+          );
+        }
+
+        const targetOrderId = parsed.data.orderId ?? ctx.session.lastOrderId;
+        if (!targetOrderId) {
+          throw new CommerceServiceError(
+            404,
+            "ORDER_NOT_FOUND",
+            "No order found in this session yet. Please provide an order ID."
+          );
+        }
+
+        const order = await getOrderById(ctx.prisma, targetOrderId);
+        if (order.sessionId !== ctx.session.sessionId) {
+          throw new CommerceServiceError(
+            403,
+            "UNAUTHORIZED_SESSION_ACCESS",
+            "You are not authorized to access orders from another session."
+          );
+        }
+
+        ctx.session.lastOrderId = order.id;
+        return {
+          toolName,
+          detectedIntent: "check_order_status",
+          llmPayload: { order },
+          actionResult: {
+            toolName,
+            status: "ok",
+            order,
+          },
+          requiresConfirmation: false,
+        };
+      }
+    }
+  } catch (error) {
+    if (error instanceof CommerceServiceError) {
+      return {
+        toolName,
+        detectedIntent: "tool_error",
+        llmPayload: {
+          error: error.message,
+          code: error.code,
+        },
+        actionResult: {
+          toolName,
+          status: error.status === 403 ? "rejected" : "error",
+          message: error.message,
+        },
+        requiresConfirmation: false,
+      };
+    }
+    throw error;
+  }
+}
