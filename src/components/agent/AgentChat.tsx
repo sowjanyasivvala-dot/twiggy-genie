@@ -12,20 +12,23 @@ import {
   Loader2,
   MapPin,
   MessageSquare,
-  Minus,
-  Plus,
   RotateCcw,
   Send,
   ShoppingBag,
   Sparkles,
-  Star,
   Store,
   Trash2,
   User,
   X,
 } from "lucide-react";
 import { useCart } from "@/components/commerce/CartProvider";
-import { VEG_BADGE_STYLES } from "@/components/commerce/veg-badges";
+import {
+  FoodPhoto,
+  QuantityStepper,
+  RatingBadge,
+  VegIndicator,
+  uiClasses,
+} from "@/components/ui/DesignSystem";
 import type {
   AgentChatResponse,
   ConversationDetailView,
@@ -550,7 +553,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           {Array.from({ length: 3 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-12 animate-pulse rounded-xl bg-neutral-100 dark:bg-neutral-800"
+              className="h-12 animate-pulse rounded-xl bg-[#f5ede3] dark:bg-[#231c18]"
             />
           ))}
         </div>
@@ -559,9 +562,11 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
 
     if (conversations.length === 0) {
       return (
-        <div className="p-4 text-center text-xs text-neutral-500 dark:text-neutral-400">
-          <MessageSquare className="mx-auto h-6 w-6 text-neutral-300 dark:text-neutral-600" />
-          <p className="mt-2 font-medium">No saved conversations yet</p>
+        <div className="p-5 text-center text-xs text-[#7a6d66] dark:text-[#9e9189]">
+          <MessageSquare className="mx-auto h-6 w-6 text-[#b8aaa0] dark:text-[#5c4e47]" />
+          <p className="mt-2 font-bold text-[#231a16] dark:text-[#faf5ef]">
+            No saved conversations yet
+          </p>
           <p className="mt-1 text-[11px]">
             Send a message to save your chat history automatically.
           </p>
@@ -578,8 +583,8 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
               key={conv.id}
               className={`group flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-colors ${
                 isActive
-                  ? "border-orange-300 bg-orange-50 text-orange-950 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-100"
-                  : "border-transparent bg-transparent text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800/80"
+                  ? "border-[#f8b08b] bg-[#fff2ea] text-[#231a16] dark:border-[#ea4c16]/60 dark:bg-[#2c1a12] dark:text-[#faf5ef]"
+                  : "border-transparent bg-transparent text-[#5c4e47] hover:bg-[#fcf5ed] dark:text-[#d4c8c0] dark:hover:bg-[#231c18]"
               }`}
             >
               <button
@@ -590,8 +595,8 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 }}
                 className="min-w-0 flex-1 text-left"
               >
-                <p className="truncate font-semibold">{conv.title}</p>
-                <p className="mt-0.5 text-[10px] text-neutral-500 dark:text-neutral-400">
+                <p className="truncate font-bold">{conv.title}</p>
+                <p className="mt-0.5 text-[10px] font-medium text-[#7a6d66] dark:text-[#9e9189]">
                   {conv.messageCount} msgs
                   {conv.dietPreference ? ` · ${conv.dietPreference}` : ""}
                   {conv.budgetPreference ? ` · ≤₹${conv.budgetPreference}` : ""}
@@ -601,7 +606,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 type="button"
                 onClick={() => void handleDeleteConversation(conv.id)}
                 aria-label={`Delete conversation ${conv.title}`}
-                className="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
+                className="rounded-lg p-1 text-[#8b7e76] transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -615,16 +620,16 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
   return (
     <section
       aria-label="Twiggy Genie AI Chat Assistant"
-      className="grid items-start gap-4 md:grid-cols-[240px_minmax(0,1fr)]"
+      className="grid items-start gap-5 md:grid-cols-[248px_minmax(0,1fr)]"
     >
       {/* Desktop Conversation History Sidebar */}
       <aside
         aria-label="Conversation history"
-        className="hidden overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-xs md:block dark:border-neutral-800 dark:bg-neutral-900"
+        className={`hidden overflow-hidden md:block ${uiClasses.cardSurface}`}
       >
-        <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3.5 dark:border-neutral-800">
-          <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 dark:text-white">
-            <History className="h-4 w-4 text-orange-500" />
+        <div className="flex items-center justify-between border-b border-[#f2eae1] px-4 py-3.5 dark:border-[#2e2621]">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+            <History className="h-4 w-4 text-[#ea4c16]" />
             <span>History</span>
           </div>
           <button
@@ -632,12 +637,12 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
             onClick={() => void handleNewConversation()}
             disabled={sending || !sessionId}
             aria-label="Start new conversation"
-            className="rounded-lg border border-neutral-200 px-2 py-1 text-[11px] font-semibold text-neutral-700 hover:border-orange-300 hover:text-orange-700 dark:border-neutral-700 dark:text-neutral-200"
+            className="rounded-lg border border-[#e3d9cf] bg-[#fcf8f3] px-2.5 py-1 text-[11px] font-bold text-[#4c3e37] transition-colors hover:border-[#f8b08b] hover:text-[#c93809] dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
           >
             + New
           </button>
         </div>
-        <div className="max-h-[540px] overflow-y-auto">
+        <div className="max-h-[560px] overflow-y-auto">
           {renderHistoryList()}
         </div>
       </aside>
@@ -648,22 +653,22 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           role="dialog"
           aria-modal="true"
           aria-label="Conversation history drawer"
-          className="fixed inset-0 z-50 flex bg-neutral-950/50 md:hidden"
+          className="fixed inset-0 z-50 flex bg-[#231a16]/50 backdrop-blur-[2px] md:hidden"
           onClick={() => setMobileHistoryOpen(false)}
         >
           <div
-            className="flex h-full w-72 flex-col bg-white shadow-xl dark:bg-neutral-900"
+            className="flex h-full w-72 flex-col bg-white shadow-2xl dark:bg-[#1b1613]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3.5 dark:border-neutral-800">
-              <span className="text-sm font-bold text-neutral-950 dark:text-white">
+            <div className="flex items-center justify-between border-b border-[#ebe2d8] px-4 py-3.5 dark:border-[#2e2621]">
+              <span className="text-sm font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                 Conversations
               </span>
               <button
                 type="button"
                 aria-label="Close history drawer"
                 onClick={() => setMobileHistoryOpen(false)}
-                className="rounded-lg p-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                className="rounded-lg p-1 text-[#7a6d66] hover:bg-[#fcf5ed] dark:hover:bg-[#231c18]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -673,18 +678,18 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+      <div className={`overflow-hidden ${uiClasses.cardSurface}`}>
         {/* Chat Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-gradient-to-r from-orange-50/80 to-white px-5 py-4 dark:border-neutral-800 dark:from-neutral-900 dark:to-neutral-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f2eae1] bg-gradient-to-r from-[#fff2e0] via-[#fff8f0] to-white px-5 py-4 dark:border-[#2e2621] dark:from-[#261b14] dark:to-[#1b1613]">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500 text-white shadow-2xs">
-              <Bot className="h-4 w-4" />
+            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#ea4c16] text-white shadow-xs">
+              <Bot className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-neutral-950 dark:text-white">
+              <h2 className="text-sm font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                 Twiggy Genie Assistant
               </h2>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              <p className="text-xs font-medium text-[#6f6159] dark:text-[#a6988f]">
                 Gemini AI &middot; Guardrailed MCP tools &middot; Persistent
                 memory
               </p>
@@ -695,13 +700,13 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
             <button
               type="button"
               onClick={() => setMobileHistoryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 md:hidden dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+              className={`${uiClasses.secondaryBtn} px-3 py-1.5 md:hidden`}
             >
               <History className="h-3.5 w-3.5" />
               History
             </button>
 
-            <span className="hidden items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-medium text-orange-700 sm:inline-flex dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-300">
+            <span className="hidden items-center gap-1 rounded-full border border-[#ffd4bc] bg-[#fff2ea] px-3 py-1 text-[11px] font-bold text-[#c93809] sm:inline-flex dark:border-[#4b3120] dark:bg-[#2c1a12] dark:text-[#ff9c73]">
               <Sparkles className="h-3 w-3" />
               PostgreSQL Memory
             </span>
@@ -710,7 +715,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
               type="button"
               onClick={() => void handleNewConversation()}
               disabled={sending || !sessionId}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:border-orange-300 hover:text-orange-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+              className={`${uiClasses.secondaryBtn} px-3 py-1.5`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               New Conversation
@@ -719,11 +724,11 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         </div>
 
         {/* Dietary & Budget Controls */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-neutral-100 bg-neutral-50/70 px-5 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-950/40">
+        <div className="flex flex-wrap items-center gap-3 border-b border-[#f2eae1] bg-[#fcf8f3] px-5 py-3 text-xs dark:border-[#2e2621] dark:bg-[#14100e]">
           <div className="flex items-center gap-1.5">
             <label
               htmlFor="agent-diet-select"
-              className="font-semibold text-neutral-700 dark:text-neutral-300"
+              className="font-bold text-[#4c3e37] dark:text-[#d4c8c0]"
             >
               Diet:
             </label>
@@ -735,7 +740,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   e.target.value as "" | "veg" | "egg" | "nonveg" | "jain"
                 )
               }
-              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 focus:border-orange-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+              className="rounded-lg border border-[#dcd2c8] bg-white px-2.5 py-1 text-xs font-medium text-[#231a16] focus:border-[#ea4c16] focus:outline-none dark:border-[#342a24] dark:bg-[#1b1613] dark:text-[#faf5ef]"
             >
               {DIET_OPTIONS.map((opt) => (
                 <option key={opt.value || "any"} value={opt.value}>
@@ -748,7 +753,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           <div className="flex items-center gap-1.5">
             <label
               htmlFor="agent-budget-input"
-              className="font-semibold text-neutral-700 dark:text-neutral-300"
+              className="font-bold text-[#4c3e37] dark:text-[#d4c8c0]"
             >
               Max ₹:
             </label>
@@ -761,12 +766,12 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
               value={maxBudget}
               onChange={(e) => setMaxBudget(e.target.value)}
               placeholder="e.g. 250"
-              className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 focus:border-orange-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+              className="w-24 rounded-lg border border-[#dcd2c8] bg-white px-2.5 py-1 text-xs font-medium text-[#231a16] focus:border-[#ea4c16] focus:outline-none dark:border-[#342a24] dark:bg-[#1b1613] dark:text-[#faf5ef]"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+            <span className="font-bold text-[#4c3e37] dark:text-[#d4c8c0]">
               Avoid:
             </span>
             {ALLERGEN_OPTIONS.map((allergen) => {
@@ -776,10 +781,10 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   key={allergen}
                   type="button"
                   onClick={() => toggleAllergen(allergen)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold capitalize transition-colors ${
                     active
-                      ? "border-orange-500 bg-orange-500 text-white"
-                      : "border-neutral-200 bg-white text-neutral-600 hover:border-orange-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+                      ? "border-[#ea4c16] bg-[#ea4c16] text-white"
+                      : "border-[#e3d9cf] bg-white text-[#5c4e47] hover:border-[#f8b08b] dark:border-[#342a24] dark:bg-[#1b1613] dark:text-[#d4c8c0]"
                   }`}
                 >
                   {allergen}
@@ -792,7 +797,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         {errorBanner && (
           <div
             role="alert"
-            className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+            className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <span>{errorBanner}</span>
@@ -800,7 +805,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         )}
 
         {/* Messages */}
-        <div className="max-h-[540px] space-y-4 overflow-y-auto p-5">
+        <div className="max-h-[540px] space-y-4 overflow-y-auto bg-[#fcf8f3]/55 p-5 dark:bg-[#14100e]/60">
           {messages.map((entry) => {
             const isUser = entry.role === "user";
             const resp = entry.response;
@@ -812,7 +817,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
               >
                 {!isUser && (
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-600 dark:bg-orange-950 dark:text-orange-300">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fff2ea] text-[#ea4c16] ring-1 ring-[#ffd4bc] dark:bg-[#2c1a12] dark:ring-[#4b3120]">
                     <Bot className="h-4 w-4" />
                   </span>
                 )}
@@ -821,12 +826,12 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   className={`max-w-[88%] space-y-3 ${isUser ? "items-end text-right" : ""}`}
                 >
                   <div
-                    className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    className={`rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-2xs ${
                       isUser
-                        ? "bg-orange-500 text-white"
+                        ? "bg-[#ea4c16] font-medium text-white"
                         : entry.isError
                           ? "border border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
-                          : "border border-neutral-200 bg-neutral-50 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-800/70 dark:text-neutral-100"
+                          : "border border-[#ebe2d8] bg-white text-[#231a16] dark:border-[#2e2621] dark:bg-[#1b1613] dark:text-[#faf5ef]"
                     }`}
                   >
                     <p className="whitespace-pre-wrap">{entry.text}</p>
@@ -835,14 +840,14 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   {resp?.actionResult?.status === "ok" &&
                     resp.actionResult.cart &&
                     resp.requestedAction !== "place_order" && (
-                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
                         <ShoppingBag className="h-3.5 w-3.5 text-emerald-700" />
                         <span>
                           Cart updated: {resp.actionResult.cart.itemCount}{" "}
                           {resp.actionResult.cart.itemCount === 1
                             ? "item"
                             : "items"}{" "}
-                          · ₹{resp.actionResult.cart.total}
+                          &middot; ₹{resp.actionResult.cart.total}
                         </span>
                       </div>
                     )}
@@ -850,7 +855,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   {resp?.requiresConfirmation &&
                     resp.actionResult?.orderPreview && (
                       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100">
-                        <p className="font-semibold">
+                        <p className="font-extrabold">
                           Confirm Your Order (₹
                           {resp.actionResult.orderPreview.total})
                         </p>
@@ -864,7 +869,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                                 {item.quantity} × {item.dishName} (
                                 {item.restaurantName})
                               </span>
-                              <span className="font-semibold">
+                              <span className="font-bold">
                                 ₹{item.lineTotal}
                               </span>
                             </li>
@@ -876,7 +881,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                           onClick={() =>
                             void sendMessage("Yes, confirm my order.", true)
                           }
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+                          className={`${uiClasses.primaryBtn} mt-3`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Confirm &amp; Place Order
@@ -887,20 +892,21 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   {resp?.actionResult?.order && (
                     <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-left text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">
+                        <span className="font-extrabold">
                           Order {resp.actionResult.order.id}
                         </span>
-                        <span className="rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold capitalize text-emerald-800">
+                        <span className="rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[11px] font-bold capitalize text-emerald-800">
                           {resp.actionResult.order.status.replace(/_/g, " ")}
                         </span>
                       </div>
                       <p className="mt-1">
-                        Total: ₹{resp.actionResult.order.total} · Simulated ETA:{" "}
+                        Total: ₹{resp.actionResult.order.total} &middot;
+                        Simulated ETA:{" "}
                         {resp.actionResult.order.estimatedEtaMinutes} mins
                       </p>
                       <Link
                         href={`/orders/${encodeURIComponent(resp.actionResult.order.id)}`}
-                        className="mt-2 inline-block font-semibold text-emerald-800 underline dark:text-emerald-300"
+                        className="mt-2 inline-block font-bold text-emerald-800 underline dark:text-emerald-300"
                       >
                         View Order Timeline &rarr;
                       </Link>
@@ -914,30 +920,28 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                         <Link
                           key={restaurant.id}
                           href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
-                          className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-2xs transition-colors hover:border-orange-300 dark:border-neutral-800 dark:bg-neutral-950"
+                          className={`group flex items-center gap-3 p-3 ${uiClasses.cardInteractive}`}
                         >
-                          <div>
+                          <FoodPhoto
+                            cuisine={restaurant.cuisine}
+                            className="h-16 w-16 shrink-0 rounded-xl"
+                          />
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#ea4c16]">
                                 <Store className="h-3 w-3" />
                                 {restaurant.cuisine}
                               </span>
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
-                                <Star className="h-3 w-3 text-orange-500" />
-                                {restaurant.rating.toFixed(1)}
-                              </span>
+                              <RatingBadge rating={restaurant.rating} />
                             </div>
-                            <h3 className="mt-1 text-xs font-bold text-neutral-950 dark:text-white">
+                            <h3 className="mt-1 truncate text-xs font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                               {restaurant.name}
                             </h3>
-                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            <p className="text-[11px] font-medium text-[#7a6d66] dark:text-[#9e9189]">
                               {restaurant.city} &middot;{" "}
                               {restaurant.is_open ? "Open" : "Closed"}
                             </p>
                           </div>
-                          <span className="mt-2 text-[11px] font-semibold text-orange-600">
-                            Browse Menu &rarr;
-                          </span>
                         </Link>
                       ))}
                     </div>
@@ -947,101 +951,71 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   {resp && resp.recommendations.length > 0 && (
                     <div className="grid gap-3 text-left sm:grid-cols-2">
                       {resp.recommendations.slice(0, 6).map((item) => {
-                        const vegStyle = VEG_BADGE_STYLES[item.dish.veg_type];
                         const qty = getDishQuantity(item.dish.id);
                         const isBusy = mutatingDishId === item.dish.id;
 
                         return (
                           <article
                             key={item.dish.id}
-                            className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 shadow-2xs dark:border-neutral-800 dark:bg-neutral-950"
+                            className={`group flex flex-col justify-between p-3.5 ${uiClasses.cardInteractive}`}
                           >
-                            <div>
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <span
-                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${vegStyle.badgeClass}`}
-                                  >
-                                    <span
-                                      className={`h-1.5 w-1.5 rounded-full ${vegStyle.dotClass}`}
+                            <div className="flex items-start gap-3">
+                              <FoodPhoto
+                                dishName={item.dish.name}
+                                cuisine={item.restaurant.cuisine}
+                                className="h-16 w-16 shrink-0 rounded-xl"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <VegIndicator
+                                      vegType={item.dish.veg_type}
                                     />
-                                    {vegStyle.label}
+                                    <h3 className="mt-1 truncate text-xs font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+                                      #{item.rank} {item.dish.name}
+                                    </h3>
+                                    <Link
+                                      href={`/restaurants/${encodeURIComponent(item.restaurant.id)}`}
+                                      className="block truncate text-[11px] font-medium text-[#7a6d66] hover:text-[#ea4c16] dark:text-[#9e9189]"
+                                    >
+                                      {item.restaurant.name}
+                                    </Link>
+                                  </div>
+                                  <span className="shrink-0 text-sm font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+                                    ₹{item.dish.price}
                                   </span>
-                                  <h3 className="mt-1.5 text-xs font-semibold text-neutral-950 dark:text-white">
-                                    #{item.rank} {item.dish.name}
-                                  </h3>
-                                  <Link
-                                    href={`/restaurants/${encodeURIComponent(item.restaurant.id)}`}
-                                    className="text-[11px] text-neutral-600 hover:text-orange-600 dark:text-neutral-400"
-                                  >
-                                    {item.restaurant.name}
-                                  </Link>
                                 </div>
-                                <span className="text-sm font-bold text-neutral-950 dark:text-white">
-                                  ₹{item.dish.price}
-                                </span>
-                              </div>
 
-                              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                                <span className="inline-flex items-center gap-0.5">
-                                  <MapPin className="h-3 w-3" />
-                                  {item.restaurant.city}
-                                </span>
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Star className="h-3 w-3 text-orange-500" />
-                                  {item.dish.rating.toFixed(1)}
-                                </span>
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Flame className="h-3 w-3 text-orange-500" />
-                                  {item.dish.spice_level}/5
-                                </span>
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Clock className="h-3 w-3" />
-                                  {item.dish.prep_minutes}m
-                                </span>
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#7a6d66] dark:text-[#9e9189]">
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <MapPin className="h-3 w-3 text-[#ea4c16]" />
+                                    {item.restaurant.city}
+                                  </span>
+                                  <RatingBadge rating={item.dish.rating} />
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Flame className="h-3 w-3 text-[#ea4c16]" />
+                                    {item.dish.spice_level}/5
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Clock className="h-3 w-3" />
+                                    {item.dish.prep_minutes}m
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
-                            <div className="mt-3 flex justify-end border-t border-neutral-100 pt-2 dark:border-neutral-800">
-                              {qty > 0 ? (
-                                <div className="inline-flex items-center rounded-lg border border-orange-300 bg-orange-50">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() =>
-                                      void updateQuantity(item.dish.id, qty - 1)
-                                    }
-                                    className="px-2 py-1 text-orange-700 hover:bg-orange-100"
-                                    aria-label={`Decrease ${item.dish.name}`}
-                                  >
-                                    <Minus className="h-3 w-3" />
-                                  </button>
-                                  <span className="min-w-[1.5rem] text-center text-[11px] font-bold text-orange-900">
-                                    {qty}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() =>
-                                      void updateQuantity(item.dish.id, qty + 1)
-                                    }
-                                    className="px-2 py-1 text-orange-700 hover:bg-orange-100"
-                                    aria-label={`Increase ${item.dish.name}`}
-                                  >
-                                    <Plus className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isBusy || !item.restaurant.is_open}
-                                  onClick={() => void addToCart(item.dish.id, 1)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
-                                >
-                                  <Plus className="h-3 w-3" />
-                                  Add
-                                </button>
-                              )}
+                            <div className="mt-3 flex justify-end border-t border-[#f2eae1] pt-2.5 dark:border-[#2e2621]">
+                              <QuantityStepper
+                                compact
+                                itemName={item.dish.name}
+                                quantity={qty}
+                                busy={isBusy}
+                                disabledAdd={!item.restaurant.is_open}
+                                onAdd={() => void addToCart(item.dish.id, 1)}
+                                onChangeQuantity={(n) =>
+                                  void updateQuantity(item.dish.id, n)
+                                }
+                              />
                             </div>
                           </article>
                         );
@@ -1051,7 +1025,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 </div>
 
                 {isUser && (
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#251e1c] text-white dark:bg-[#ea4c16]">
                     <User className="h-4 w-4" />
                   </span>
                 )}
@@ -1060,9 +1034,14 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
           })}
 
           {sending && (
-            <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-              <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
-              <span>Twiggy Genie is thinking...</span>
+            <div className="inline-flex items-center gap-2.5 rounded-2xl border border-[#ebe2d8] bg-white px-4 py-2.5 text-xs font-medium text-[#6f6159] shadow-2xs dark:border-[#2e2621] dark:bg-[#1b1613] dark:text-[#a6988f]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#ea4c16]" />
+              <span>Twiggy Genie is thinking</span>
+              <span className="inline-flex gap-1" aria-hidden="true">
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#ea4c16]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#ea4c16] [animation-delay:120ms]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#ea4c16] [animation-delay:240ms]" />
+              </span>
             </div>
           )}
 
@@ -1070,7 +1049,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
         </div>
 
         {/* Input & Suggested Prompts */}
-        <div className="border-t border-neutral-100 px-5 py-4 dark:border-neutral-800">
+        <div className="border-t border-[#f2eae1] bg-white px-5 py-4 dark:border-[#2e2621] dark:bg-[#1b1613]">
           <div className="mb-3 flex flex-wrap gap-1.5">
             {SUGGESTED_PROMPTS.map((prompt) => (
               <button
@@ -1078,7 +1057,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                 type="button"
                 disabled={sending || !sessionId}
                 onClick={() => void sendMessage(prompt)}
-                className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                className="rounded-full border border-[#ebe2d8] bg-[#fcf8f3] px-3 py-1 text-[11px] font-semibold text-[#5c4e47] transition-colors hover:border-[#f8b08b] hover:bg-[#fff2ea] hover:text-[#c93809] disabled:opacity-50 dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
               >
                 {prompt}
               </button>
@@ -1097,12 +1076,12 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
               maxLength={1000}
               disabled={sending || !sessionId}
               placeholder="Ask for spicy veg dishes, add items to cart, or place an order..."
-              className="flex-1 rounded-xl border border-neutral-300 bg-neutral-50/60 px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              className={`${uiClasses.inputField} flex-1 py-2.5 text-sm`}
             />
             <button
               type="submit"
               disabled={sending || !input.trim() || !sessionId}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className={`${uiClasses.primaryBtn} px-4 py-2.5 text-sm`}
             >
               {sending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

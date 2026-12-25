@@ -3,23 +3,49 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
-  AlertCircle,
-  ArrowLeft,
   Clock,
   Flame,
-  Loader2,
   MapPin,
-  Minus,
-  Plus,
   Search,
-  Star,
+  Sparkles,
+  ArrowLeft,
+  AlertCircle,
+  Utensils,
 } from "lucide-react";
 import { useCart } from "@/components/commerce/CartProvider";
-import { VEG_BADGE_STYLES } from "@/components/commerce/veg-badges";
-import type { RestaurantMenuResponse } from "@/types/commerce";
+import {
+  FoodPhoto,
+  QuantityStepper,
+  RatingBadge,
+  VegIndicator,
+  uiClasses,
+} from "@/components/ui/DesignSystem";
+import type { MenuDish, RestaurantMenuResponse } from "@/types/commerce";
 
 function formatPriceBand(band: number): string {
   return "₹".repeat(Math.max(1, Math.min(4, band)));
+}
+
+function classifyDishCourse(dish: MenuDish): string {
+  const n = dish.name.toLowerCase();
+  if (
+    /\b(gulab|jamun|rasmalai|custard|dessert|sweet|halwa|kheer|brownie|payasam|chikki)\b/.test(
+      n
+    )
+  ) {
+    return "Desserts";
+  }
+  if (
+    /\b(dosa|idli|vada|upma|pongal|uttapam|poha|paratha|chaat|puri|tikki|samosa|pakoda|starter|tikka)\b/.test(
+      n
+    )
+  ) {
+    return "Starters & Tiffins";
+  }
+  if (/\b(biryani|pulao|rice|noodles|fried rice|combo|thali)\b/.test(n)) {
+    return "Mains & Combos";
+  }
+  return "Chef Specials";
 }
 
 export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
@@ -33,6 +59,7 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
   const [vegFilter, setVegFilter] = useState<"" | "veg" | "egg" | "nonveg">("");
   const [jainOnly, setJainOnly] = useState(false);
   const [search, setSearch] = useState("");
+  const [activeCourse, setActiveCourse] = useState<string>("All");
 
   useEffect(() => {
     let cancelled = false;
@@ -80,12 +107,26 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
     };
   }, [restaurantId, vegFilter, jainOnly, search]);
 
+  const courses = menuData
+    ? [
+        "All",
+        ...Array.from(
+          new Set(menuData.dishes.map((dish) => classifyDishCourse(dish)))
+        ),
+      ]
+    : ["All"];
+
+  const visibleDishes = menuData
+    ? activeCourse === "All"
+      ? menuData.dishes
+      : menuData.dishes.filter(
+          (dish) => classifyDishCourse(dish) === activeCourse
+        )
+    : [];
+
   return (
     <div className="space-y-6">
-      <Link
-        href="/restaurants"
-        className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-700 transition-colors hover:border-orange-300 hover:text-orange-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
-      >
+      <Link href="/restaurants" className={uiClasses.secondaryBtn}>
         <ArrowLeft className="h-3.5 w-3.5" />
         Back to all restaurants
       </Link>
@@ -101,109 +142,144 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
       )}
 
       {menuData && (
-        <div className="rounded-3xl border border-neutral-200 bg-white p-6 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                    menuData.restaurant.is_open
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-800"
-                  }`}
-                >
-                  {menuData.restaurant.is_open ? "Open Now" : "Closed"}
-                </span>
-                <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-                  {menuData.restaurant.cuisine}
-                </span>
-                <span className="text-xs font-semibold text-neutral-500">
-                  {formatPriceBand(menuData.restaurant.price_band)}
-                </span>
+        <div className={`overflow-hidden ${uiClasses.cardSurface}`}>
+          {/* Cover image banner */}
+          <FoodPhoto
+            cuisine={menuData.restaurant.cuisine}
+            className="h-44 w-full sm:h-56"
+          >
+            <div className="absolute inset-0 bg-gradient-to-t from-[#231a16]/85 via-[#231a16]/30 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-5 sm:p-6">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-xs ${
+                      menuData.restaurant.is_open
+                        ? "bg-emerald-500 text-white"
+                        : "bg-rose-600 text-white"
+                    }`}
+                  >
+                    {menuData.restaurant.is_open ? "Open Now" : "Closed"}
+                  </span>
+                  <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-[#231a16]">
+                    {menuData.restaurant.cuisine}
+                  </span>
+                  <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-[#c93809]">
+                    {formatPriceBand(menuData.restaurant.price_band)}
+                  </span>
+                </div>
+                <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  {menuData.restaurant.name}
+                </h1>
               </div>
-              <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
-                {menuData.restaurant.name}
-              </h1>
-              <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                {menuData.restaurant.description}
-              </p>
-            </div>
 
-            <div className="text-right text-xs text-neutral-600 dark:text-neutral-400">
-              <p className="inline-flex items-center gap-1 text-sm font-bold text-neutral-950 dark:text-white">
-                <Star className="h-4 w-4 text-orange-500" />
-                {menuData.restaurant.rating.toFixed(1)}
-              </p>
-              <p className="mt-1 flex items-center justify-end gap-1">
-                <MapPin className="h-3.5 w-3.5" />
-                {menuData.restaurant.city}
-              </p>
-              <p>{menuData.restaurant.open_hours}</p>
+              <div className="flex flex-col items-end gap-1 text-xs font-medium text-white/95">
+                <RatingBadge rating={menuData.restaurant.rating} />
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-[#ff8b52]" />
+                  {menuData.restaurant.city}
+                </span>
+                <span>{menuData.restaurant.open_hours}</span>
+              </div>
             </div>
-          </div>
+          </FoodPhoto>
 
-          {!menuData.restaurant.is_open && (
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
-              This restaurant is currently closed and cannot accept new cart
-              additions or orders.
-            </div>
-          )}
+          <div className="space-y-4 p-5 sm:p-6">
+            <p className="text-sm leading-relaxed text-[#5c4e47] dark:text-[#d4c8c0]">
+              {menuData.restaurant.description}
+            </p>
 
-          <div className="mt-5 flex flex-col gap-3 border-t border-neutral-100 pt-4 sm:flex-row sm:items-center dark:border-neutral-800">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  setLoading(true);
-                  setSearch(e.target.value);
-                }}
-                placeholder="Search dishes in this menu..."
-                className="w-full rounded-xl border border-neutral-300 bg-neutral-50/60 py-2 pl-9 pr-3 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              />
-            </div>
+            {!menuData.restaurant.is_open && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                This restaurant is currently closed and cannot accept new cart
+                additions or orders.
+              </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(["", "veg", "egg", "nonveg"] as const).map((type) => (
+            {/* Search & Dietary Filters */}
+            <div className="flex flex-col gap-3 border-t border-[#f2eae1] pt-4 sm:flex-row sm:items-center dark:border-[#2e2621]">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#ea4c16]" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setLoading(true);
+                    setSearch(e.target.value);
+                  }}
+                  placeholder="Search dishes in this menu..."
+                  className={`${uiClasses.inputField} py-2 pl-9 pr-3 text-xs`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(["", "veg", "egg", "nonveg"] as const).map((type) => (
+                  <button
+                    key={type || "all"}
+                    type="button"
+                    onClick={() => {
+                      setLoading(true);
+                      setVegFilter(type);
+                    }}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                      vegFilter === type
+                        ? "border-[#ea4c16] bg-[#ea4c16] text-white"
+                        : "border-[#ebe2d8] bg-[#fcf8f3] text-[#5c4e47] hover:border-[#f8b08b] dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
+                    }`}
+                  >
+                    {type === ""
+                      ? "All"
+                      : type === "veg"
+                        ? "Veg"
+                        : type === "egg"
+                          ? "Egg"
+                          : "Non-veg"}
+                  </button>
+                ))}
+
                 <button
-                  key={type || "all"}
                   type="button"
                   onClick={() => {
                     setLoading(true);
-                    setVegFilter(type);
+                    setJainOnly((v) => !v);
                   }}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                    vegFilter === type
-                      ? "border-orange-500 bg-orange-500 text-white"
-                      : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-orange-300 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    jainOnly
+                      ? "border-[#ea4c16] bg-[#ea4c16] text-white"
+                      : "border-[#ebe2d8] bg-[#fcf8f3] text-[#5c4e47] hover:border-[#f8b08b] dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
                   }`}
                 >
-                  {type === ""
-                    ? "All"
-                    : type === "veg"
-                      ? "Veg"
-                      : type === "egg"
-                        ? "Egg"
-                        : "Non-veg"}
+                  <Sparkles className="h-3 w-3" />
+                  Jain-friendly
                 </button>
-              ))}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setLoading(true);
-                  setJainOnly((v) => !v);
-                }}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                  jainOnly
-                    ? "border-orange-500 bg-orange-500 text-white"
-                    : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-orange-300 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                }`}
-              >
-                Jain-friendly
-              </button>
+              </div>
             </div>
+
+            {/* Course / Category Navigation */}
+            {courses.length > 2 && (
+              <nav
+                aria-label="Menu categories"
+                className="flex items-center gap-2 overflow-x-auto border-t border-[#f2eae1] pt-3.5 dark:border-[#2e2621]"
+              >
+                {courses.map((course) => {
+                  const selected = activeCourse === course;
+                  return (
+                    <button
+                      key={course}
+                      type="button"
+                      onClick={() => setActiveCourse(course)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        selected
+                          ? "bg-[#251e1c] text-white dark:bg-[#ea4c16]"
+                          : "bg-[#fcf8f3] text-[#5c4e47] hover:bg-[#fff2ea] hover:text-[#c93809] dark:bg-[#231c18] dark:text-[#d4c8c0]"
+                      }`}
+                    >
+                      {course}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
           </div>
         </div>
       )}
@@ -213,112 +289,96 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
           {Array.from({ length: 6 }).map((_, i) => (
             <div
               key={i}
-              className="h-36 animate-pulse rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+              className="h-44 animate-pulse rounded-2xl border border-[#ebe2d8] bg-white p-4 dark:border-[#2e2621] dark:bg-[#1b1613]"
             />
           ))}
+        </div>
+      ) : menuData && visibleDishes.length === 0 ? (
+        <div className={`p-8 text-center ${uiClasses.cardSurface}`}>
+          <Utensils className="mx-auto h-8 w-8 text-[#a3948a]" />
+          <p className="mt-2.5 text-sm font-bold text-[#231a16] dark:text-[#faf5ef]">
+            No menu dishes match your filters
+          </p>
         </div>
       ) : (
         menuData && (
           <div className="grid gap-4 sm:grid-cols-2">
-            {menuData.dishes.map((dish) => {
-              const vegStyle = VEG_BADGE_STYLES[dish.veg_type];
+            {visibleDishes.map((dish) => {
               const qty = getDishQuantity(dish.id);
               const isBusy = mutatingDishId === dish.id;
 
               return (
                 <article
                   key={dish.id}
-                  className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xs dark:border-neutral-800 dark:bg-neutral-900"
+                  className={`group flex flex-col justify-between p-4 sm:p-5 ${uiClasses.cardInteractive}`}
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${vegStyle.badgeClass}`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${vegStyle.dotClass}`}
-                            />
-                            {vegStyle.label}
-                          </span>
-                          {dish.jain_friendly && (
-                            <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
-                              Jain
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <FoodPhoto
+                          dishName={dish.name}
+                          cuisine={menuData.restaurant.cuisine}
+                          className="h-20 w-20 shrink-0 rounded-xl"
+                        />
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <VegIndicator vegType={dish.veg_type} />
+                            {dish.jain_friendly && (
+                              <span className="rounded-full bg-[#fff2ea] px-2 py-0.5 text-[10px] font-bold text-[#c93809]">
+                                Jain
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="mt-1.5 text-base font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+                            {dish.name}
+                          </h2>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-xs text-[#7a6d66] dark:text-[#a6988f]">
+                            <RatingBadge rating={dish.rating} />
+                            <span className="inline-flex items-center gap-1">
+                              <Flame className="h-3.5 w-3.5 text-[#ea4c16]" />
+                              {dish.spice_level}/5
                             </span>
-                          )}
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5" />
+                              {dish.prep_minutes}m
+                            </span>
+                          </div>
                         </div>
-                        <h2 className="mt-2 text-base font-semibold text-neutral-950 dark:text-white">
-                          {dish.name}
-                        </h2>
                       </div>
-                      <p className="text-lg font-bold text-neutral-950 dark:text-white">
+
+                      <p className="shrink-0 text-lg font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                         ₹{dish.price}
                       </p>
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                      <span className="inline-flex items-center gap-1">
-                        <Star className="h-3.5 w-3.5 text-orange-500" />
-                        {dish.rating.toFixed(1)}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Flame className="h-3.5 w-3.5 text-orange-500" />
-                        Spice {dish.spice_level}/5
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        {dish.prep_minutes} min
-                      </span>
-                    </div>
-
                     {dish.allergens.length > 0 && (
-                      <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                        Allergens: {dish.allergens.join(", ")}
-                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-[#7a6d66]">
+                          Contains:
+                        </span>
+                        {dish.allergens.map((allergen) => (
+                          <span
+                            key={allergen}
+                            className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                          >
+                            {allergen}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
 
-                  <div className="mt-4 flex justify-end border-t border-neutral-100 pt-3 dark:border-neutral-800">
-                    {qty > 0 ? (
-                      <div className="inline-flex items-center rounded-xl border border-orange-300 bg-orange-50">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void updateQuantity(dish.id, qty - 1)}
-                          aria-label={`Decrease ${dish.name}`}
-                          className="px-2.5 py-1.5 text-orange-700 hover:bg-orange-100"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-[2rem] text-center text-xs font-bold text-orange-900">
-                          {qty}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isBusy || !menuData.restaurant.is_open}
-                          onClick={() => void updateQuantity(dish.id, qty + 1)}
-                          aria-label={`Increase ${dish.name}`}
-                          className="px-2.5 py-1.5 text-orange-700 hover:bg-orange-100"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy || !menuData.restaurant.is_open}
-                        onClick={() => void addToCart(dish.id, 1)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
-                        )}
-                        {menuData.restaurant.is_open ? "Add to Cart" : "Closed"}
-                      </button>
-                    )}
+                  <div className="mt-4 flex justify-end border-t border-[#f2eae1] pt-3 dark:border-[#2e2621]">
+                    <QuantityStepper
+                      itemName={dish.name}
+                      quantity={qty}
+                      busy={isBusy}
+                      disabledAdd={!menuData.restaurant.is_open}
+                      disabledLabel="Closed"
+                      onAdd={() => void addToCart(dish.id, 1)}
+                      onChangeQuantity={(n) => void updateQuantity(dish.id, n)}
+                    />
                   </div>
                 </article>
               );

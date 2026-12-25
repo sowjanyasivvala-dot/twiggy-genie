@@ -2,13 +2,22 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AlertCircle, MapPin, Search, Star, Store } from "lucide-react";
+import { AlertCircle, MapPin, Search, Store } from "lucide-react";
+import {
+  FoodPhoto,
+  RatingBadge,
+  uiClasses,
+} from "@/components/ui/DesignSystem";
 import type { RestaurantsListResponse } from "@/types/commerce";
 
 export interface RestaurantExplorerProps {
   initialCity?: string;
   initialCuisine?: string;
   initialSearch?: string;
+}
+
+function formatPriceBand(band: number): string {
+  return "₹".repeat(Math.max(1, Math.min(4, band)));
 }
 
 export function RestaurantExplorer({
@@ -74,11 +83,11 @@ export function RestaurantExplorer({
   }, [page, city, cuisine, search, openOnly]);
 
   return (
-    <section aria-label="Restaurant catalog" className="space-y-5">
-      <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs sm:p-5 dark:border-neutral-800 dark:bg-neutral-900">
+    <section aria-label="Restaurant catalog" className="space-y-6">
+      <div className={`p-4 sm:p-5 ${uiClasses.cardSurface}`}>
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="relative sm:col-span-2">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#ea4c16]" />
             <input
               type="text"
               value={search}
@@ -88,7 +97,7 @@ export function RestaurantExplorer({
                 setPage(1);
               }}
               placeholder="Search restaurants by name, cuisine, or city..."
-              className="w-full rounded-xl border border-neutral-300 bg-neutral-50/60 py-2.5 pl-9 pr-3 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              className={`${uiClasses.inputField} py-2.5 pl-9 pr-3 text-xs`}
             />
           </div>
 
@@ -100,7 +109,7 @@ export function RestaurantExplorer({
               setCity(e.target.value);
               setPage(1);
             }}
-            className="rounded-xl border border-neutral-300 bg-neutral-50/60 px-3 py-2.5 text-xs text-neutral-800 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+            className={`${uiClasses.inputField} py-2.5 text-xs`}
           >
             <option value="">All Cities</option>
             {listData?.filters.cities.map((c) => (
@@ -118,7 +127,7 @@ export function RestaurantExplorer({
               setCuisine(e.target.value);
               setPage(1);
             }}
-            className="rounded-xl border border-neutral-300 bg-neutral-50/60 px-3 py-2.5 text-xs text-neutral-800 focus:border-orange-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+            className={`${uiClasses.inputField} py-2.5 text-xs`}
           >
             <option value="">All Cuisines</option>
             {listData?.filters.cuisines.map((c) => (
@@ -129,7 +138,7 @@ export function RestaurantExplorer({
           </select>
         </div>
 
-        <div className="mt-3 flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#6f6159] dark:text-[#a6988f]">
           <label className="inline-flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
@@ -139,12 +148,14 @@ export function RestaurantExplorer({
                 setOpenOnly(e.target.checked);
                 setPage(1);
               }}
-              className="rounded border-neutral-300 text-orange-500 focus:ring-orange-500"
+              className="h-4 w-4 rounded border-[#dcd2c8] accent-[#ea4c16]"
             />
             <span>Open restaurants only</span>
           </label>
           {listData && (
-            <span>{listData.pagination.total} restaurants found</span>
+            <span className="font-bold text-[#231a16] dark:text-[#faf5ef]">
+              {listData.pagination.total} restaurants found
+            </span>
           )}
         </div>
       </div>
@@ -152,7 +163,7 @@ export function RestaurantExplorer({
       {listError && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+          className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
         >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{listError}</span>
@@ -160,85 +171,94 @@ export function RestaurantExplorer({
       )}
 
       {loadingList ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
             <div
               key={index}
-              className="h-40 animate-pulse rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
+              className="h-72 animate-pulse rounded-2xl border border-[#ebe2d8] bg-white dark:border-[#2e2621] dark:bg-[#1b1613]"
             />
           ))}
         </div>
       ) : listData && listData.restaurants.length === 0 ? (
-        <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
-          <Store className="mx-auto h-8 w-8 text-neutral-400" />
-          <p className="mt-2.5 text-sm font-semibold text-neutral-900 dark:text-white">
+        <div className={`p-10 text-center ${uiClasses.cardSurface}`}>
+          <Store className="mx-auto h-9 w-9 text-[#a3948a]" />
+          <p className="mt-3 text-base font-extrabold text-[#231a16] dark:text-[#faf5ef]">
             No restaurants match your filters
+          </p>
+          <p className="mt-1 text-xs text-[#7a6d66]">
+            Try clearing city, cuisine, or open-only filters to browse all 120
+            kitchens.
           </p>
         </div>
       ) : (
         listData && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {listData.restaurants.map((restaurant) => (
                 <article
                   key={restaurant.id}
-                  className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xs transition-all hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+                  className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                            restaurant.is_open
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                              : "border-rose-200 bg-rose-50 text-rose-800"
-                          }`}
-                        >
-                          {restaurant.is_open ? "Open" : "Closed"}
-                        </span>
-                        <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
-                          {restaurant.cuisine}
-                        </span>
+                  <FoodPhoto
+                    cuisine={restaurant.cuisine}
+                    className="aspect-[16/9] w-full"
+                  >
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
+                    <span
+                      className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold shadow-xs ${
+                        restaurant.is_open
+                          ? "bg-white/95 text-emerald-800"
+                          : "bg-rose-600/95 text-white"
+                      }`}
+                    >
+                      {restaurant.is_open ? "Open" : "Closed"}
+                    </span>
+                    <span className="absolute bottom-3 left-3 rounded-lg bg-[#231a16]/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs">
+                      {restaurant.cuisine} &middot;{" "}
+                      {formatPriceBand(restaurant.price_band)}
+                    </span>
+                  </FoodPhoto>
+
+                  <div className="flex flex-1 flex-col justify-between p-5">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="text-base font-extrabold tracking-tight text-[#231a16] dark:text-[#faf5ef]">
+                          {restaurant.name}
+                        </h2>
+                        <RatingBadge rating={restaurant.rating} />
                       </div>
 
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-                        <Star className="h-3.5 w-3.5 text-orange-500" />
-                        {restaurant.rating.toFixed(1)}
-                      </span>
+                      <p className="mt-1.5 line-clamp-2 text-xs font-medium leading-relaxed text-[#6f6159] dark:text-[#a6988f]">
+                        {restaurant.description}
+                      </p>
                     </div>
 
-                    <h2 className="mt-2.5 text-base font-bold text-neutral-950 dark:text-white">
-                      {restaurant.name}
-                    </h2>
+                    <div className="mt-4 flex items-center justify-between border-t border-[#f2eae1] pt-3.5 dark:border-[#2e2621]">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[#7a6d66] dark:text-[#a6988f]">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-[#ea4c16]" />
+                          {restaurant.city}
+                        </span>
+                        <span>&middot; {restaurant.dishCount} dishes</span>
+                      </div>
 
-                    <p className="mt-1 line-clamp-2 text-xs text-neutral-600 dark:text-neutral-400">
-                      {restaurant.description}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-neutral-100 pt-3 dark:border-neutral-800">
-                    <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5" />
-                        {restaurant.city}
-                      </span>
-                      <span>{restaurant.dishCount} dishes</span>
+                      <Link
+                        href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
+                        className="rounded-xl bg-[#ea4c16] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#c93809]"
+                      >
+                        View Menu
+                      </Link>
                     </div>
-
-                    <Link
-                      href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
-                      className="rounded-xl bg-orange-500 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600"
-                    >
-                      View Menu
-                    </Link>
                   </div>
                 </article>
               ))}
             </div>
 
             {listData.pagination.totalPages > 1 && (
-              <div className="flex items-center justify-between rounded-xl border border-neutral-200 bg-white px-4 py-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
-                <span>
+              <div
+                className={`flex items-center justify-between px-4 py-3 text-xs text-[#5c4e47] dark:text-[#d4c8c0] ${uiClasses.cardSurface}`}
+              >
+                <span className="font-bold">
                   Page {listData.pagination.page} of{" "}
                   {listData.pagination.totalPages}
                 </span>
@@ -250,7 +270,7 @@ export function RestaurantExplorer({
                       setLoadingList(true);
                       setPage((p) => Math.max(1, p - 1));
                     }}
-                    className="rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-200"
+                    className={uiClasses.secondaryBtn}
                   >
                     Previous
                   </button>
@@ -263,7 +283,7 @@ export function RestaurantExplorer({
                       setLoadingList(true);
                       setPage((p) => p + 1);
                     }}
-                    className="rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-200"
+                    className={uiClasses.secondaryBtn}
                   >
                     Next
                   </button>

@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "@/components/agent/AgentChat";
+import { FloatingGenieWidget } from "@/components/agent/FloatingGenieWidget";
 import { CartDrawer } from "@/components/commerce/CartDrawer";
 import { CartPanel } from "@/components/commerce/CartPanel";
 import { CartProvider } from "@/components/commerce/CartProvider";
@@ -11,6 +12,7 @@ import { RestaurantExplorer } from "@/components/commerce/RestaurantExplorer";
 import { RestaurantMenuView } from "@/components/commerce/RestaurantMenuView";
 import { HomeExperience } from "@/components/home/HomeExperience";
 import { Navbar } from "@/components/layout/Navbar";
+import { resolveFoodMedia } from "@/lib/food-media";
 
 const pushMock = vi.fn();
 
@@ -468,6 +470,73 @@ describe("Phase 8 Frontend UI", () => {
       expect(screen.getAllByText("ORD-20261224-ABC123").length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/Order Status Timeline/i)).toBeTruthy();
       expect(screen.getByText(/no real payment was charged/i)).toBeTruthy();
+    });
+  });
+
+  it("toggles the floating AI Genie quick-chat panel and maps cuisine food photography", async () => {
+    expect(resolveFoodMedia("Hyderabadi Veg Biryani").imageUrl).toContain(
+      "cuisine-grid-1"
+    );
+    expect(resolveFoodMedia("Gulab Jamun", "Desserts").imageUrl).toContain(
+      "cuisine-grid-2"
+    );
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/cart")) {
+        return new Response(JSON.stringify({ cart: makeEmptyCart() }), { status: 200 });
+      }
+      if (url === "/api/agent/chat") {
+        return new Response(
+          JSON.stringify({
+            sessionId: "web_test_1",
+            assistantMessage: "Top match: Mysore Masala Dosa for ₹135.",
+            detectedIntent: "find_food",
+            recommendations: [
+              {
+                rank: 1,
+                matchScore: 96,
+                reason: "Crispy South Indian pick.",
+                matchedFactors: ["Veg"],
+                estimatedTotalForParty: null,
+                restaurant: SAMPLE_RESTAURANT,
+                dish: SAMPLE_DISH,
+              },
+            ],
+            requestedAction: "recommend_dishes",
+            actionResult: { toolName: "recommend_dishes", status: "ok" },
+            requiresConfirmation: false,
+            error: null,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <CartProvider>
+        <FloatingGenieWidget />
+      </CartProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open AI Genie assistant" }));
+    expect(
+      screen.getByRole("dialog", { name: "Quick Twiggy Genie chat panel" })
+    ).toBeTruthy();
+
+    const quickInput = screen.getByLabelText(
+      "Quick message to Twiggy Genie"
+    ) as HTMLInputElement;
+    await waitFor(() => {
+      expect(quickInput.disabled).toBe(false);
+    });
+    fireEvent.change(quickInput, { target: { value: "Masala dosa" } });
+    fireEvent.submit(quickInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Top match: Mysore Masala Dosa/)).toBeTruthy();
     });
   });
 });

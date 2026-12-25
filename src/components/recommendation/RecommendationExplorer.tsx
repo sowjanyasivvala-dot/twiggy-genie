@@ -8,15 +8,18 @@ import {
   Flame,
   Loader2,
   MapPin,
-  Minus,
-  Plus,
   Search,
   Sparkles,
-  Star,
   Utensils,
 } from "lucide-react";
 import { useCart } from "@/components/commerce/CartProvider";
-import { VEG_BADGE_STYLES } from "@/components/commerce/veg-badges";
+import {
+  FoodPhoto,
+  QuantityStepper,
+  RatingBadge,
+  VegIndicator,
+  uiClasses,
+} from "@/components/ui/DesignSystem";
 import type { RecommendResponse } from "@/types/recommendation";
 
 const EXAMPLE_QUERIES = [
@@ -33,7 +36,8 @@ function buildPreferencePills(
 ): string[] {
   const pills: string[] = [];
   if (prefs.city) pills.push(`City: ${prefs.city}`);
-  if (prefs.cuisines.length > 0) pills.push(`Cuisine: ${prefs.cuisines.join(", ")}`);
+  if (prefs.cuisines.length > 0)
+    pills.push(`Cuisine: ${prefs.cuisines.join(", ")}`);
   if (prefs.jainFriendly) {
     pills.push("Diet: Jain");
   } else if (prefs.vegType) {
@@ -130,17 +134,14 @@ export function RecommendationExplorer() {
     : [];
 
   return (
-    <section
-      aria-label="Food recommendation engine"
-      className="space-y-6"
-    >
-      <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs sm:p-6">
+    <section aria-label="Food recommendation engine" className="space-y-6">
+      <div className={`p-5 sm:p-6 ${uiClasses.cardSurface}`}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
           <label htmlFor="craving-query" className="sr-only">
             Describe what you want to eat
           </label>
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#ea4c16]" />
             <input
               id="craving-query"
               type="text"
@@ -148,13 +149,13 @@ export function RecommendationExplorer() {
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Try: Suggest spicy vegetarian breakfast under 150 in Bengaluru"
               maxLength={500}
-              className="w-full rounded-xl border border-neutral-300 bg-neutral-50/60 py-3 pl-10 pr-4 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              className={`${uiClasses.inputField} py-3 pl-10 pr-4`}
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-orange-600 focus:outline-none focus:ring-2 focus:ring-orange-500/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className={`${uiClasses.primaryBtn} px-6 py-3 text-sm`}
           >
             {loading ? (
               <>
@@ -171,7 +172,7 @@ export function RecommendationExplorer() {
         </form>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-neutral-500">
+          <span className="text-xs font-bold text-[#7a6d66] dark:text-[#9e9189]">
             Try asking:
           </span>
           {EXAMPLE_QUERIES.map((example) => (
@@ -180,7 +181,7 @@ export function RecommendationExplorer() {
               type="button"
               disabled={loading}
               onClick={() => handleExampleClick(example)}
-              className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 disabled:opacity-50"
+              className="rounded-full border border-[#ebe2d8] bg-[#fcf8f3] px-3 py-1.5 text-xs font-semibold text-[#5c4e47] transition-colors hover:border-[#f8b08b] hover:bg-[#fff2ea] hover:text-[#c93809] disabled:opacity-50 dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
             >
               {example}
             </button>
@@ -191,20 +192,20 @@ export function RecommendationExplorer() {
       {error && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
         >
           <div className="flex items-start gap-2.5">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <div>
-              <p className="font-semibold">Could not load recommendations</p>
-              <p className="mt-0.5 text-rose-700">{error}</p>
+              <p className="font-bold">Could not load recommendations</p>
+              <p className="mt-0.5 text-rose-700 dark:text-rose-300">{error}</p>
             </div>
           </div>
           {activeQuery && (
             <button
               type="button"
               onClick={() => void fetchRecommendations(activeQuery, 1)}
-              className="shrink-0 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+              className="shrink-0 rounded-xl border border-rose-300 bg-white px-3.5 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100"
             >
               Try again
             </button>
@@ -213,19 +214,15 @@ export function RecommendationExplorer() {
       )}
 
       {loading && (
-        <div
-          aria-live="polite"
-          className="grid gap-4 sm:grid-cols-2"
-        >
+        <div aria-live="polite" className="grid gap-4 sm:grid-cols-2">
           {Array.from({ length: 4 }).map((_, index) => (
             <div
               key={index}
-              className="h-44 animate-pulse rounded-2xl border border-neutral-200 bg-white p-5"
+              className="h-44 animate-pulse rounded-2xl border border-[#ebe2d8] bg-white p-5 dark:border-[#2e2621] dark:bg-[#1b1613]"
             >
-              <div className="h-4 w-2/3 rounded bg-neutral-200" />
-              <div className="mt-3 h-3 w-1/2 rounded bg-neutral-100" />
-              <div className="mt-6 h-3 w-full rounded bg-neutral-100" />
-              <div className="mt-2 h-3 w-4/5 rounded bg-neutral-100" />
+              <div className="h-4 w-2/3 rounded bg-[#f2eae1] dark:bg-[#2e2621]" />
+              <div className="mt-3 h-3 w-1/2 rounded bg-[#fcf8f3] dark:bg-[#231c18]" />
+              <div className="mt-6 h-3 w-full rounded bg-[#fcf8f3] dark:bg-[#231c18]" />
             </div>
           ))}
         </div>
@@ -233,18 +230,18 @@ export function RecommendationExplorer() {
 
       {!loading && result && (
         <div className="space-y-5">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5">
+          <div className={`p-4 sm:p-5 ${uiClasses.cardSurface}`}>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
-                <ChefHat className="h-4 w-4 text-orange-500" />
+              <div className="flex items-center gap-2 text-sm font-bold text-[#231a16] dark:text-[#faf5ef]">
+                <ChefHat className="h-4 w-4 text-[#ea4c16]" />
                 <span>
                   Intent:{" "}
-                  <span className="text-orange-600">
+                  <span className="text-[#ea4c16]">
                     {result.parsedIntent.label.replace(/_/g, " ")}
                   </span>
                 </span>
               </div>
-              <span className="text-xs font-medium text-neutral-500">
+              <span className="text-xs font-semibold text-[#7a6d66] dark:text-[#9e9189]">
                 Showing {result.recommendations.length} of{" "}
                 {result.pagination.total} matching dishes
               </span>
@@ -255,7 +252,7 @@ export function RecommendationExplorer() {
                 {preferencePills.map((pill) => (
                   <span
                     key={pill}
-                    className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-800"
+                    className="rounded-full border border-[#ffd4bc] bg-[#fff2ea] px-3 py-0.5 text-xs font-semibold text-[#c93809] dark:border-[#4b3120] dark:bg-[#2c1a12] dark:text-[#ff9c73]"
                   >
                     {pill}
                   </span>
@@ -265,156 +262,113 @@ export function RecommendationExplorer() {
 
             {result.parsedIntent.isAmbiguous &&
               result.parsedIntent.clarifyingQuestion && (
-                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                  <span className="font-semibold">Clarifying tip: </span>
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                  <span className="font-bold">Clarifying tip: </span>
                   {result.parsedIntent.clarifyingQuestion}
                 </div>
               )}
           </div>
 
           {result.recommendations.length === 0 ? (
-            <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center">
-              <Utensils className="mx-auto h-8 w-8 text-neutral-400" />
-              <h2 className="mt-3 text-base font-semibold text-neutral-900">
+            <div className={`p-8 text-center ${uiClasses.cardSurface}`}>
+              <Utensils className="mx-auto h-8 w-8 text-[#a3948a]" />
+              <h2 className="mt-3 text-base font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                 No matching dishes found
               </h2>
-              <p className="mx-auto mt-1.5 max-w-md text-sm text-neutral-600">
-                None of the currently open restaurants matched every constraint
-                in your request. Try raising your budget or relaxing a dietary or
-                city filter.
+              <p className="mx-auto mt-1.5 max-w-lg text-sm text-[#6f6159] dark:text-[#a6988f]">
+                {result.noResultsGuidance?.message ??
+                  "None of the currently open restaurants matched every constraint in your request. Try raising your budget or relaxing a dietary or city filter."}
               </p>
             </div>
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-5 sm:grid-cols-2">
                 {result.recommendations.map((item) => {
-                  const vegStyle = VEG_BADGE_STYLES[item.dish.veg_type];
+                  const qty = getDishQuantity(item.dish.id);
+                  const isBusy = mutatingDishId === item.dish.id;
+
                   return (
                     <article
                       key={item.dish.id}
-                      className="flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs transition-colors hover:border-orange-300"
+                      className={`group flex flex-col justify-between p-5 ${uiClasses.cardInteractive}`}
                     >
                       <div>
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${vegStyle.badgeClass}`}
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${vegStyle.dotClass}`}
-                                />
-                                {vegStyle.label}
-                              </span>
-                              {item.dish.jain_friendly && (
-                                <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
-                                  Jain
+                        <div className="flex items-start justify-between gap-3.5">
+                          <div className="flex min-w-0 items-start gap-3.5">
+                            <FoodPhoto
+                              dishName={item.dish.name}
+                              cuisine={item.restaurant.cuisine}
+                              className="h-18 w-20 shrink-0 rounded-xl"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <VegIndicator vegType={item.dish.veg_type} />
+                                {item.dish.jain_friendly && (
+                                  <span className="rounded-full bg-[#fff2ea] px-2 py-0.5 text-[10px] font-bold text-[#c93809]">
+                                    Jain
+                                  </span>
+                                )}
+                                <span className="rounded-full border border-[#ebe2d8] bg-[#fcf8f3] px-2 py-0.5 text-[10px] font-semibold text-[#5c4e47] dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]">
+                                  {item.restaurant.cuisine}
                                 </span>
-                              )}
-                              <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
-                                {item.restaurant.cuisine}
-                              </span>
-                            </div>
+                              </div>
 
-                            <h3 className="mt-2.5 text-base font-semibold text-neutral-950">
-                              {item.dish.name}
-                            </h3>
-                            <p className="mt-0.5 text-sm font-medium text-neutral-700">
-                              {item.restaurant.name}
-                            </p>
+                              <h3 className="mt-2 truncate text-base font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+                                {item.dish.name}
+                              </h3>
+                              <p className="mt-0.5 truncate text-xs font-semibold text-[#6f6159] dark:text-[#a6988f]">
+                                {item.restaurant.name}
+                              </p>
+                            </div>
                           </div>
 
                           <div className="shrink-0 text-right">
-                            <p className="text-lg font-bold text-neutral-950">
+                            <p className="text-lg font-extrabold text-[#231a16] dark:text-[#faf5ef]">
                               ₹{item.dish.price}
                             </p>
                             {item.estimatedTotalForParty && (
-                              <p className="text-[11px] text-neutral-500">
+                              <p className="text-[11px] text-[#7a6d66]">
                                 est. ₹{item.estimatedTotalForParty} total
                               </p>
                             )}
-                            <span className="mt-1 inline-block rounded-md bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white">
+                            <span className="mt-1 inline-block rounded-lg bg-[#ea4c16] px-2 py-0.5 text-[10px] font-bold text-white">
                               {item.matchScore}% match
                             </span>
                           </div>
                         </div>
 
-                        <p className="mt-3 rounded-xl bg-neutral-50 px-3 py-2 text-xs leading-relaxed text-neutral-700">
+                        <p className="mt-3 rounded-xl bg-[#fcf8f3] px-3 py-2 text-xs leading-relaxed text-[#5c4e47] dark:bg-[#231c18] dark:text-[#d4c8c0]">
                           {item.reason}
                         </p>
                       </div>
 
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 pt-3 text-xs text-neutral-500">
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#f2eae1] pt-3.5 text-xs text-[#7a6d66] dark:border-[#2e2621] dark:text-[#a6988f]">
+                        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3.5 w-3.5 text-neutral-400" />
+                            <MapPin className="h-3.5 w-3.5 text-[#ea4c16]" />
                             {item.restaurant.city}
                           </span>
+                          <RatingBadge rating={item.dish.rating} />
                           <span className="inline-flex items-center gap-1">
-                            <Star className="h-3.5 w-3.5 text-orange-500" />
-                            {item.dish.rating.toFixed(1)}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Flame className="h-3.5 w-3.5 text-orange-500" />
+                            <Flame className="h-3.5 w-3.5 text-[#ea4c16]" />
                             Spice {item.dish.spice_level}/5
                           </span>
                           <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-neutral-400" />
+                            <Clock className="h-3.5 w-3.5" />
                             {item.dish.prep_minutes} min
                           </span>
                         </div>
 
-                        {(() => {
-                          const qty = getDishQuantity(item.dish.id);
-                          const isBusy = mutatingDishId === item.dish.id;
-                          return qty > 0 ? (
-                            <div className="inline-flex items-center rounded-xl border border-orange-300 bg-orange-50">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void updateQuantity(item.dish.id, qty - 1)
-                                }
-                                className="px-2 py-1 text-orange-700 hover:bg-orange-100 disabled:opacity-40"
-                                aria-label={`Decrease ${item.dish.name}`}
-                              >
-                                <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="min-w-[1.75rem] text-center text-xs font-bold text-orange-900">
-                                {isBusy ? (
-                                  <Loader2 className="mx-auto h-3 w-3 animate-spin" />
-                                ) : (
-                                  qty
-                                )}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={isBusy || !item.restaurant.is_open}
-                                onClick={() =>
-                                  void updateQuantity(item.dish.id, qty + 1)
-                                }
-                                className="px-2 py-1 text-orange-700 hover:bg-orange-100 disabled:opacity-40"
-                                aria-label={`Increase ${item.dish.name}`}
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy || !item.restaurant.is_open}
-                              onClick={() => void addToCart(item.dish.id, 1)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Plus className="h-3.5 w-3.5" />
-                              )}
-                              Add to Cart
-                            </button>
-                          );
-                        })()}
+                        <QuantityStepper
+                          itemName={item.dish.name}
+                          quantity={qty}
+                          busy={isBusy}
+                          disabledAdd={!item.restaurant.is_open}
+                          onAdd={() => void addToCart(item.dish.id, 1)}
+                          onChangeQuantity={(n) =>
+                            void updateQuantity(item.dish.id, n)
+                          }
+                        />
                       </div>
                     </article>
                   );
@@ -422,8 +376,8 @@ export function RecommendationExplorer() {
               </div>
 
               {result.pagination.totalPages > 1 && (
-                <div className="flex items-center justify-between rounded-xl border border-neutral-200 bg-white px-4 py-3 text-xs text-neutral-600">
-                  <span>
+                <div className={`flex items-center justify-between px-4 py-3 text-xs text-[#5c4e47] dark:text-[#d4c8c0] ${uiClasses.cardSurface}`}>
+                  <span className="font-semibold">
                     Page {result.pagination.page} of{" "}
                     {result.pagination.totalPages}
                   </span>
@@ -437,15 +391,15 @@ export function RecommendationExplorer() {
                           result.pagination.page - 1
                         )
                       }
-                      className="rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+                      className={uiClasses.secondaryBtn}
                     >
                       Previous
                     </button>
                     <button
                       type="button"
                       disabled={
-                        result.pagination.page >= result.pagination.totalPages ||
-                        loading
+                        result.pagination.page >=
+                          result.pagination.totalPages || loading
                       }
                       onClick={() =>
                         void fetchRecommendations(
@@ -453,7 +407,7 @@ export function RecommendationExplorer() {
                           result.pagination.page + 1
                         )
                       }
-                      className="rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+                      className={uiClasses.secondaryBtn}
                     >
                       Next
                     </button>

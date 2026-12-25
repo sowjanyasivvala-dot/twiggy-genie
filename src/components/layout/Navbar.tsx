@@ -60,25 +60,25 @@ export function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-neutral-200/80 bg-white/90 backdrop-blur-md dark:border-neutral-800 dark:bg-neutral-950/90">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-sm">
+    <header className="sticky top-0 z-40 border-b border-[#ebe2d8] bg-white/95 backdrop-blur-md dark:border-[#2e2621] dark:bg-[#16120f]/95">
+      <div className="mx-auto flex h-18 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+        <Link href="/" className="group flex items-center gap-2.5">
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#ea4c16] to-[#f78328] text-white shadow-[0_6px_14px_rgba(234,76,22,0.28)] transition-transform group-hover:scale-105">
             <UtensilsCrossed className="h-5 w-5" />
           </span>
-          <div>
-            <span className="block text-base font-bold tracking-tight text-neutral-950 dark:text-white">
-              Twiggy Genie
+          <div className="leading-tight">
+            <span className="block text-lg font-extrabold tracking-[-0.04em] text-[#231a16] dark:text-[#faf5ef]">
+              Twiggy <span className="text-[#ea4c16]">Genie</span>
             </span>
-            <span className="hidden text-[11px] text-neutral-500 sm:block dark:text-neutral-400">
-              AI Food Concierge
+            <span className="hidden text-[11px] font-medium text-[#7a6d66] sm:block dark:text-[#a6988f]">
+              Curated Indian Dining &amp; AI Concierge
             </span>
           </div>
         </Link>
 
         <nav
           aria-label="Main navigation"
-          className="hidden items-center gap-1 md:flex"
+          className="hidden items-center gap-1.5 md:flex"
         >
           {NAV_ITEMS.map((item) => {
             const active =
@@ -89,10 +89,10 @@ export function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                className={`rounded-full px-4 py-2 text-xs font-bold transition-colors ${
                   active
-                    ? "bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300"
-                    : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    ? "bg-[#fff2ea] text-[#c93809] ring-1 ring-[#ffd4bc] dark:bg-[#2c1a12] dark:text-[#ff9c73] dark:ring-[#ea4c16]/40"
+                    : "text-[#4c3e37] hover:bg-[#fcf5ed] hover:text-[#c93809] dark:text-[#d4c8c0] dark:hover:bg-[#231c18]"
                 }`}
               >
                 {item.label}
@@ -106,7 +106,7 @@ export function Navbar() {
             type="button"
             onClick={toggleTheme}
             aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            className="rounded-xl border border-neutral-200 bg-white p-2 text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#e3d9cf] bg-[#fcf8f3] text-[#4c3e37] transition-colors hover:border-[#f8b08b] hover:bg-[#fff2ea] dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#d4c8c0]"
           >
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -115,10 +115,12 @@ export function Navbar() {
             type="button"
             onClick={openCart}
             aria-label="Open cart"
-            className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-orange-600"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-[#251e1c] px-4 text-xs font-bold text-white shadow-xs transition-all hover:bg-[#3e302b] active:scale-[0.98] dark:bg-[#ea4c16] dark:hover:bg-[#c93809]"
           >
             <ShoppingBag className="h-4 w-4" />
-            <span>{cart.itemCount}</span>
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ea4c16] px-1.5 text-[11px] font-extrabold text-white dark:bg-[#251e1c]">
+              {cart.itemCount}
+            </span>
             <span className="hidden sm:inline">· ₹{cart.total}</span>
           </button>
 
@@ -126,7 +128,7 @@ export function Navbar() {
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
             aria-label="Toggle mobile menu"
-            className="rounded-xl border border-neutral-200 p-2 text-neutral-700 md:hidden dark:border-neutral-800 dark:text-neutral-200"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#e3d9cf] bg-white text-[#231a16] md:hidden dark:border-[#342a24] dark:bg-[#231c18] dark:text-[#faf5ef]"
           >
             {mobileOpen ? (
               <X className="h-4 w-4" />
@@ -140,7 +142,7 @@ export function Navbar() {
       {mobileOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="border-t border-neutral-200 bg-white px-4 py-3 md:hidden dark:border-neutral-800 dark:bg-neutral-950"
+          className="border-t border-[#ebe2d8] bg-white px-4 py-3 md:hidden dark:border-[#2e2621] dark:bg-[#16120f]"
         >
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => {
@@ -153,10 +155,10 @@ export function Navbar() {
                   key={item.href}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
-                  className={`rounded-xl px-3 py-2 text-sm font-semibold ${
+                  className={`rounded-xl px-3.5 py-2.5 text-sm font-bold ${
                     active
-                      ? "bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300"
-                      : "text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      ? "bg-[#fff2ea] text-[#c93809] dark:bg-[#2c1a12] dark:text-[#ff9c73]"
+                      : "text-[#4c3e37] hover:bg-[#fcf5ed] dark:text-[#d4c8c0] dark:hover:bg-[#231c18]"
                   }`}
                 >
                   {item.label}

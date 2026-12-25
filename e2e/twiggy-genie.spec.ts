@@ -103,6 +103,66 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     ).toBeVisible();
   });
 
+  test("responsive mobile layout supports homepage, menu, cart drawer, floating Genie, and AI chat", async ({
+    page,
+  }) => {
+    const sessionId = `e2e_mobile_${Date.now()}`;
+    await page.addInitScript((sid) => {
+      window.localStorage.setItem("twiggy_genie_cart_session_v1", sid);
+    }, sessionId);
+
+    const shotDir = process.env.PLAYWRIGHT_SHOT_DIR;
+    async function maybeShot(name: string) {
+      if (!shotDir) return;
+      await page.screenshot({
+        path: `${shotDir}/${name}`,
+        fullPage: false,
+      });
+    }
+
+    // Desktop screenshots first (1280x800)
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.getByText("Popular Open Restaurants")).toBeVisible();
+    await maybeShot("phase13-desktop-home.png");
+
+    await page.goto("/restaurants/R001");
+    await expect(page.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
+    await maybeShot("phase13-desktop-menu.png");
+
+    await page.goto("/assistant");
+    await expect(page.getByRole("heading", { name: "AI Food Assistant" })).toBeVisible();
+    await maybeShot("phase13-desktop-assistant.png");
+
+    await page.goto("/cart");
+    await expect(page.getByRole("heading", { name: "Your Shopping Cart" })).toBeVisible();
+    await maybeShot("phase13-desktop-cart.png");
+
+    // Mobile viewport verification (390x844)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: /Your cravings\. Your rules\./i })
+    ).toBeVisible();
+    await expect(page.getByLabel("Toggle mobile menu")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open AI Genie assistant" })).toBeVisible();
+    await maybeShot("phase13-mobile-home.png");
+
+    await page.goto("/restaurants/R001");
+    await expect(page.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
+    await maybeShot("phase13-mobile-menu.png");
+
+    await page.getByRole("button", { name: "Open cart" }).click();
+    await expect(page.getByRole("dialog", { name: "Shopping cart drawer" })).toBeVisible();
+    await maybeShot("phase13-mobile-cart-drawer.png");
+    await page.getByRole("button", { name: "Close cart drawer" }).click();
+
+    await page.goto("/assistant");
+    await expect(page.getByRole("heading", { name: "AI Food Assistant" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "History" })).toBeVisible();
+    await maybeShot("phase13-mobile-assistant.png");
+  });
+
   test("AI assistant conversation history persists across browser refresh and supports delete", async ({
     page,
   }) => {
