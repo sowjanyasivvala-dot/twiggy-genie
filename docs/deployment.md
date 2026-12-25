@@ -17,7 +17,7 @@ Configure these in **Vercel Project Settings -> Environment Variables** (never c
 | `DATABASE_URL` | Yes | Pooled PostgreSQL connection string (used at runtime by Prisma `PrismaPg` adapter). |
 | `DIRECT_URL` | Yes (for migrations/builds) | Direct PostgreSQL URL used by `prisma7.config.ts` during migrations. |
 | `GEMINI_API_KEY` | Yes (for live AI) | Server-only Google Gemini API key for `/api/agent/chat`. |
-| `GEMINI_MODEL` | Optional | Defaults to `gemini-2.5-flash`. |
+| `GEMINI_MODEL` | Optional | Defaults to `gemini-3.5-flash-lite`. |
 | `GEMINI_TIMEOUT_MS` | Optional | Request timeout in ms (defaults to `25000`). |
 | `GEMINI_MAX_RETRIES` | Optional | Bounded transient retry attempts (defaults to `2`, max `4`). |
 | `NEXT_PUBLIC_SUPABASE_URL` | Optional | Supabase project URL if using Supabase client SDK. |

@@ -5,7 +5,7 @@ import {
   type GenerateContentConfig,
 } from "@google/genai";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
 export const DEFAULT_GEMINI_MAX_RETRIES = 2;
 
