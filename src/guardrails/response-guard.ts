@@ -113,25 +113,29 @@ export function verifyAgentResponseGrounding(
     return actionResult.message;
   }
 
-  // 4. When recommendations are empty after a search, avoid hallucinated prices/dishes
-  // while permitting verified catalog guidance returned by the backend service.
+  // 4. When recommendations are empty after a search, avoid hallucinated dishes,
+  // prices, or contradictory "found" phrasing while preserving honest no-results replies.
   if (
     requestedAction === "recommend_dishes" &&
     recommendations.length === 0 &&
-    actionResult?.status === "ok" &&
-    trimmed.includes("₹")
+    actionResult?.status === "ok"
   ) {
-    const backendMessage = actionResult.message ?? "";
+    const backendMessage =
+      actionResult.message ??
+      "I couldn't find any available dishes matching every constraint in your request. Would you like to increase your budget or explore another category?";
     const mentionedPrices = trimmed.match(/₹\s*\d+/g) ?? [];
     const hasUnverifiedPrice = mentionedPrices.some((priceToken) => {
       const normalized = priceToken.replace(/\s+/g, "");
       return !backendMessage.includes(normalized);
     });
-    if (hasUnverifiedPrice || !backendMessage) {
-      return (
-        backendMessage ||
-        "I could not find any open-restaurant dishes matching every constraint in your request. Try relaxing your budget, city, or dietary filters and I will search again."
+    const claimsMatchesExist =
+      /\b(here are|i found|try these|top picks|recommend)\b/i.test(trimmed) &&
+      !/\b(couldn't find|could not find|no available|no matching|unavailable|0)\b/i.test(
+        trimmed
       );
+
+    if (!trimmed || hasUnverifiedPrice || claimsMatchesExist) {
+      return backendMessage;
     }
   }
 

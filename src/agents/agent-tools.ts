@@ -1,11 +1,16 @@
 import type { AgentSessionState } from "@/agents/conversation-memory";
 import { sanitizeUntrustedText } from "@/agents/system-prompt";
 import {
+  buildNoResultsConstraintMessage,
   checkAllergenConflicts,
+  filterAndValidateRecommendations,
   formatConsistentGuardrailError,
   formatOrderConfirmationSummary,
+  resolveTurnConstraints,
   verifyDishSafety,
+  type LockedTurnConstraints,
 } from "@/guardrails";
+import { parseNaturalLanguageRequest } from "@/services/intent-parser";
 import {
   AGENT_TOOL_NAMES,
   AddToCartArgsSchema,
@@ -79,47 +84,86 @@ function buildContextualProfile(
   query: string,
   session: AgentSessionState,
   explicitProfile?: RecommendRequest["profile"]
-): RecommendRequest["profile"] | undefined {
-  const prev = session.lastPreferences;
-  const hasExplicitDiet =
-    /\b(jain|vegan|non[\s-]?veg(?:etarian)?|vegetarian|pure\s+veg|veg|egg)\b/i.test(
-      query
-    );
-  const hasExplicitCity =
-    /\b(bengaluru|bangalore|blr|mumbai|bombay|new\s+delhi|delhi|ncr|hyderabad|hyd|pune|chennai|madras)\b/i.test(
-      query
-    );
+): {
+  profile: RecommendRequest["profile"] | undefined;
+  constraints: LockedTurnConstraints;
+} {
+  const constraints = resolveTurnConstraints({
+    userMessage: query,
+    explicitProfile,
+    session,
+  });
 
-  let inheritedDiet: "veg" | "egg" | "nonveg" | "jain" | undefined;
-  if (!hasExplicitDiet && prev) {
-    if (prev.jainFriendly) inheritedDiet = "jain";
-    else if (prev.vegType) inheritedDiet = prev.vegType;
-  }
-
-  const mergedAllergens = Array.from(
-    new Set([
-      ...(prev?.excludedAllergens ?? []),
-      ...(explicitProfile?.allergens ?? []),
-    ])
-  );
-
-  const city = hasExplicitCity
-    ? explicitProfile?.city
-    : (explicitProfile?.city ?? prev?.city ?? undefined);
-
-  const diet = explicitProfile?.diet ?? inheritedDiet;
-  const maxBudget = explicitProfile?.maxBudget;
-
-  if (!diet && mergedAllergens.length === 0 && !city && maxBudget === undefined) {
-    return undefined;
+  if (
+    !constraints.diet &&
+    constraints.allergens.length === 0 &&
+    !constraints.city &&
+    constraints.maxBudget === null
+  ) {
+    return { profile: undefined, constraints };
   }
 
   return {
-    ...(diet ? { diet } : {}),
-    ...(mergedAllergens.length > 0 ? { allergens: mergedAllergens } : {}),
-    ...(city ? { city } : {}),
-    ...(maxBudget !== undefined ? { maxBudget } : {}),
+    profile: {
+      ...(constraints.diet ? { diet: constraints.diet } : {}),
+      ...(constraints.allergens.length > 0
+        ? { allergens: constraints.allergens }
+        : {}),
+      ...(constraints.city ? { city: constraints.city } : {}),
+      ...(constraints.maxBudget !== null
+        ? { maxBudget: constraints.maxBudget }
+        : {}),
+    },
+    constraints,
   };
+}
+
+function enforceLockedQueryTerms(
+  modelQuery: string,
+  constraints: LockedTurnConstraints,
+  enforcedProfile?: RecommendRequest["profile"]
+): string {
+  const modelParsed = parseNaturalLanguageRequest(
+    modelQuery,
+    enforcedProfile
+  ).extractedPreferences;
+  const additions: string[] = [];
+
+  if (constraints.mealType && modelParsed.mealType !== constraints.mealType) {
+    additions.push(constraints.mealType);
+  }
+  for (const cuisine of constraints.cuisines) {
+    if (!modelParsed.cuisines.includes(cuisine)) {
+      additions.push(cuisine);
+    }
+  }
+  for (const kw of constraints.foodKeywords) {
+    if (!modelParsed.foodKeywords.includes(kw)) {
+      additions.push(kw);
+    }
+  }
+  if (constraints.city && !modelParsed.city) {
+    additions.push(constraints.city);
+  }
+  if (constraints.diet && !modelParsed.vegType && !modelParsed.jainFriendly) {
+    additions.push(
+      constraints.diet === "jain"
+        ? "jain"
+        : constraints.diet === "veg"
+          ? "vegetarian"
+          : constraints.diet
+    );
+  }
+  if (
+    constraints.maxBudget !== null &&
+    modelParsed.maxBudget !== constraints.maxBudget
+  ) {
+    additions.push(`under ${constraints.maxBudget}`);
+  }
+
+  return additions.length > 0
+    ? `${modelQuery} ${additions.join(" ")}`.trim()
+    : modelQuery;
 }
 
 async function resolveDishIdFromContext(
@@ -384,33 +428,130 @@ export async function executeAgentTool(
           );
         }
 
-        const mergedProfile = buildContextualProfile(
+        const mergedAllergens = Array.from(
+          new Set([
+            ...(parsed.data.profile?.allergens ?? []),
+            ...(ctx.userProfile?.allergens ?? []),
+          ])
+        );
+        const mergedExplicitProfile: RecommendRequest["profile"] | undefined =
+          ctx.userProfile || parsed.data.profile
+            ? {
+                ...(parsed.data.profile ?? {}),
+                ...(ctx.userProfile ?? {}),
+                ...(mergedAllergens.length > 0
+                  ? { allergens: mergedAllergens }
+                  : {}),
+              }
+            : undefined;
+
+        const authoritativeMessage =
+          ctx.userMessage && ctx.userMessage.trim().length > 0
+            ? ctx.userMessage
+            : parsed.data.query;
+
+        const { profile: mergedProfile, constraints: lockedConstraints } =
+          buildContextualProfile(
+            authoritativeMessage,
+            ctx.session,
+            mergedExplicitProfile
+          );
+
+        const effectiveQuery = enforceLockedQueryTerms(
           parsed.data.query,
-          ctx.session,
-          parsed.data.profile ?? ctx.userProfile
+          lockedConstraints,
+          mergedProfile
         );
 
         const allergenCheck = checkAllergenConflicts(
-          parsed.data.query,
-          mergedProfile?.allergens ?? []
+          authoritativeMessage,
+          lockedConstraints.allergens
         );
 
+        const fetchLimit = Math.min(50, Math.max(parsed.data.limit * 3, 20));
         const result = await recommendFood(ctx.prisma, {
-          query: parsed.data.query,
+          query: effectiveQuery,
           page: 1,
-          limit: parsed.data.limit,
+          limit: fetchLimit,
           profile: mergedProfile,
         });
 
-        ctx.session.lastQuery = parsed.data.query;
-        ctx.session.lastPreferences = result.extractedPreferences;
-        ctx.session.lastRecommendations = result.recommendations;
+        const validatedAll = filterAndValidateRecommendations(
+          result.recommendations,
+          lockedConstraints
+        );
+        const finalRecommendations = validatedAll
+          .slice(0, parsed.data.limit)
+          .map((item, idx) => ({
+            ...item,
+            rank: idx + 1,
+          }));
 
-        const baseMessage =
-          result.pagination.total === 0
-            ? (result.noResultsGuidance?.message ??
-              "No dishes from open restaurants matched all of your filters.")
-            : `Found ${result.pagination.total} matching dishes.`;
+        ctx.session.lastQuery = effectiveQuery;
+        ctx.session.lastPreferences = {
+          ...result.extractedPreferences,
+          city: lockedConstraints.city,
+          maxBudget: lockedConstraints.maxBudget,
+          vegType:
+            lockedConstraints.diet === "jain"
+              ? "veg"
+              : lockedConstraints.diet,
+          jainFriendly:
+            lockedConstraints.diet === "jain" ||
+            result.extractedPreferences.jainFriendly,
+          excludedAllergens: lockedConstraints.allergens,
+          cuisines: lockedConstraints.cuisines,
+          mealType: lockedConstraints.mealType,
+          foodKeywords: lockedConstraints.foodKeywords,
+        };
+        ctx.session.dietPreference = lockedConstraints.diet;
+        ctx.session.budgetPreference = lockedConstraints.maxBudget;
+        ctx.session.allergenPreferences = lockedConstraints.allergens;
+        ctx.session.lastRecommendations = finalRecommendations;
+
+        if (finalRecommendations.length === 0) {
+          const noResultsMsg = buildNoResultsConstraintMessage(lockedConstraints);
+          const combinedEmptyMessage = allergenCheck.warningMessage
+            ? `${allergenCheck.warningMessage} ${noResultsMsg}`
+            : noResultsMsg;
+
+          return {
+            toolName,
+            detectedIntent: result.parsedIntent.label,
+            recommendations: [],
+            llmPayload: {
+              status: "no_results",
+              totalMatches: 0,
+              clarifyingQuestion: result.parsedIntent.clarifyingQuestion,
+              allergenWarning: allergenCheck.warningMessage,
+              enforcedConstraints: {
+                city: lockedConstraints.city,
+                diet: lockedConstraints.diet,
+                allergens: lockedConstraints.allergens,
+                maxBudget: lockedConstraints.maxBudget,
+                category:
+                  lockedConstraints.mealType ??
+                  lockedConstraints.cuisines[0] ??
+                  null,
+              },
+              mustNotRelaxConstraints: true,
+              instruction:
+                "Zero matching dishes exist in the catalogue under the user's hard constraints. Do NOT call recommend_dishes again with relaxed constraints, do NOT substitute an unrelated category, and do NOT invent items or prices. State that no matching dishes are available and ask for explicit approval before changing the budget, diet, or category.",
+              noResultsGuidance: {
+                message: combinedEmptyMessage,
+              },
+              recommendations: [],
+            },
+            actionResult: {
+              toolName,
+              status: "ok",
+              message: combinedEmptyMessage,
+            },
+            requiresConfirmation: false,
+          };
+        }
+
+        const baseMessage = `Found ${finalRecommendations.length} matching dishes.`;
         const combinedMessage = allergenCheck.warningMessage
           ? `${allergenCheck.warningMessage} ${baseMessage}`
           : baseMessage;
@@ -418,14 +559,14 @@ export async function executeAgentTool(
         return {
           toolName,
           detectedIntent: result.parsedIntent.label,
-          recommendations: result.recommendations,
+          recommendations: finalRecommendations,
           llmPayload: {
             status: result.status,
-            totalMatches: result.pagination.total,
+            totalMatches: validatedAll.length,
             clarifyingQuestion: result.parsedIntent.clarifyingQuestion,
             allergenWarning: allergenCheck.warningMessage,
-            noResultsGuidance: result.noResultsGuidance ?? null,
-            recommendations: result.recommendations.map((item) => ({
+            noResultsGuidance: null,
+            recommendations: finalRecommendations.map((item) => ({
               itemIndex: item.rank,
               dishId: item.dish.id,
               dishName: item.dish.name,

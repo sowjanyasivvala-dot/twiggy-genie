@@ -1,8 +1,16 @@
 export {
+  buildNoResultsConstraintMessage,
   checkAllergenConflicts,
+  detectConstraintChangeApproval,
+  filterAndValidateRecommendations,
+  matchesRequestedCategory,
+  resolveTurnConstraints,
   verifyDishSafety,
   type AllergenConflictResult,
+  type ConstraintChangeApproval,
+  type DietConstraint,
   type DishSafetyResult,
+  type LockedTurnConstraints,
 } from "@/guardrails/dietary-safety";
 export {
   classifyRequestScope,

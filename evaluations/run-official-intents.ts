@@ -628,6 +628,11 @@ export async function runOfficialIntentEvaluation(options?: {
         durationMs: Date.now() - startedAt,
         details,
       });
+
+      // Space live requests to stay within Gemini Free Tier per-minute quotas.
+      if (intent.id !== targetIntents[targetIntents.length - 1]?.id) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
     }
 
     const passed = results.filter((r) => r.passed).length;
