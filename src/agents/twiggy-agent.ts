@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { Content } from "@google/genai";
-import { executeAgentTool, type AgentPrismaClient } from "@/agents/agent-tools";
+import {
+  executeAgentTool,
+  type AgentPrismaClient,
+  type ToolExecutionOutcome,
+} from "@/agents/agent-tools";
 import {
   deriveConversationTitle,
   getAgentMemoryStore,
@@ -22,7 +27,9 @@ import { AGENT_TOOL_DECLARATIONS } from "@/agents/tool-declarations";
 import {
   classifyRequestScope,
   detectAmbiguousFoodRequest,
+  resolveTurnConstraints,
   verifyAgentResponseGrounding,
+  type LockedTurnConstraints,
 } from "@/guardrails";
 import { logError, logWarn } from "@/lib/logger";
 import {
@@ -55,7 +62,10 @@ export interface RunAgentDependencies {
   mcpClient?: TwiggyMcpToolClient;
 }
 
-function buildSessionContextNote(session: AgentSessionState): string {
+function buildSessionContextNote(
+  session: AgentSessionState,
+  lockedConstraints?: LockedTurnConstraints
+): string {
   const parts: string[] = [];
 
   if (session.lastRecommendations.length > 0) {
@@ -79,12 +89,29 @@ function buildSessionContextNote(session: AgentSessionState): string {
     parts.push(`lastOrderId=${session.lastOrderId}`);
   }
 
-  if (session.dietPreference || session.budgetPreference || session.allergenPreferences.length > 0) {
+  if (
+    session.dietPreference ||
+    session.budgetPreference ||
+    session.allergenPreferences.length > 0
+  ) {
     parts.push(
       `savedPreferences=${JSON.stringify({
         diet: session.dietPreference,
         maxBudget: session.budgetPreference,
         allergens: session.allergenPreferences,
+      })}`
+    );
+  }
+
+  if (lockedConstraints) {
+    parts.push(
+      `activeLockedConstraints=${JSON.stringify({
+        city: lockedConstraints.city,
+        diet: lockedConstraints.diet,
+        allergens: lockedConstraints.allergens,
+        maxBudget: lockedConstraints.maxBudget,
+        category:
+          lockedConstraints.mealType ?? lockedConstraints.cuisines[0] ?? null,
       })}`
     );
   }
@@ -98,14 +125,15 @@ function buildSessionContextNote(session: AgentSessionState): string {
 
 function buildConversationContents(
   session: AgentSessionState,
-  userMessage: string
+  userMessage: string,
+  lockedConstraints?: LockedTurnConstraints
 ): Content[] {
   const contents: Content[] = session.turns.map((turn) => ({
     role: turn.role,
     parts: [{ text: turn.text }],
   }));
 
-  const contextNote = buildSessionContextNote(session);
+  const contextNote = buildSessionContextNote(session, lockedConstraints);
   contents.push({
     role: "user",
     parts: [{ text: `${contextNote}\nUser request: ${userMessage}` }],
@@ -477,6 +505,12 @@ export async function runTwiggyAgentTurn(
     };
   }
 
+  const turnConstraints = resolveTurnConstraints({
+    userMessage: request.message,
+    explicitProfile: request.profile,
+    session,
+  });
+
   const mcpClient =
     deps.mcpClient ??
     (await createTwiggyMcpClient({
@@ -490,7 +524,22 @@ export async function runTwiggyAgentTurn(
         userProfile: request.profile,
       }),
     }));
-  const contents = buildConversationContents(session, request.message);
+  const contents = buildConversationContents(
+    session,
+    request.message,
+    turnConstraints
+  );
+
+  const mutatingToolNames = new Set([
+    "add_to_cart",
+    "update_cart_quantity",
+    "remove_from_cart",
+    "place_order",
+  ]);
+  const turnIdempotencySeed = randomUUID();
+  const mutatedCallsInTurn = new Map<string, ToolExecutionOutcome>();
+  let hasCompletedMutationInTurn = false;
+  let lastEmptyRecommendOutcome: ToolExecutionOutcome | null = null;
 
   let detectedIntent = "general_food_assistance";
   let recommendations: RecommendationItem[] = [];
@@ -514,7 +563,7 @@ export async function runTwiggyAgentTurn(
         });
       } catch (error) {
         if (error instanceof GeminiConfigError) {
-          if (request.fallbackOnUnavailable) {
+          if (request.fallbackOnUnavailable && !hasCompletedMutationInTurn) {
             const fallback = await executeDeterministicFallbackTurn(
               request,
               session,
@@ -534,7 +583,7 @@ export async function runTwiggyAgentTurn(
         const safeError =
           error instanceof Error
             ? redactSensitiveOutput(
-                error.message.replace(/:\/\/[^@]+@/g, "://***@")
+                error.message.replace(/:\/\/[^\s"'@]+@/g, "://***@")
               )
             : "Unknown Gemini error";
         logError("gemini_api_failure", safeError, {
@@ -542,6 +591,12 @@ export async function runTwiggyAgentTurn(
         });
 
         if (request.fallbackOnUnavailable) {
+          if (hasCompletedMutationInTurn && actionResult) {
+            finalText =
+              actionResult.message ??
+              "Your requested cart or order action has completed.";
+            break;
+          }
           const fallback = await executeDeterministicFallbackTurn(
             request,
             session,
@@ -559,14 +614,14 @@ export async function runTwiggyAgentTurn(
         if (error instanceof GeminiTimeoutError) {
           throw new AgentUpstreamError(
             "GEMINI_TIMEOUT",
-            "The AI assistant timed out waiting for Gemini. Please try again shortly.",
+            "The AI assistant timed out waiting for Gemini after retries. Please try again shortly.",
             504
           );
         }
 
         throw new AgentUpstreamError(
           "GEMINI_API_ERROR",
-          "The AI assistant could not reach Gemini right now. Please try again shortly."
+          "The AI assistant could not reach Gemini right now after multiple retries. Please try again shortly."
         );
       }
 
@@ -587,9 +642,41 @@ export async function runTwiggyAgentTurn(
         const toolName = call.name ?? "";
         const rawArgs =
           call.args && typeof call.args === "object" && !Array.isArray(call.args)
-            ? (call.args as Record<string, unknown>)
+            ? { ...(call.args as Record<string, unknown>) }
             : {};
-        const outcome = await mcpClient.callTool(toolName, rawArgs);
+
+        if (
+          toolName === "place_order" &&
+          typeof rawArgs.idempotencyKey !== "string"
+        ) {
+          rawArgs.idempotencyKey = `turn_${request.sessionId}_${turnIdempotencySeed}`;
+        }
+
+        let outcome: ToolExecutionOutcome;
+        if (toolName === "recommend_dishes" && lastEmptyRecommendOutcome) {
+          outcome = lastEmptyRecommendOutcome;
+        } else if (mutatingToolNames.has(toolName)) {
+          const mutationKey = `${toolName}:${JSON.stringify(rawArgs)}`;
+          const cached = mutatedCallsInTurn.get(mutationKey);
+          if (cached) {
+            outcome = cached;
+          } else {
+            outcome = await mcpClient.callTool(toolName, rawArgs);
+            if (outcome.actionResult.status === "ok") {
+              mutatedCallsInTurn.set(mutationKey, outcome);
+              hasCompletedMutationInTurn = true;
+            }
+          }
+        } else {
+          outcome = await mcpClient.callTool(toolName, rawArgs);
+        }
+
+        if (
+          toolName === "recommend_dishes" &&
+          outcome.llmPayload?.status === "no_results"
+        ) {
+          lastEmptyRecommendOutcome = outcome;
+        }
 
         requestedAction = outcome.toolName;
         actionResult = outcome.actionResult;

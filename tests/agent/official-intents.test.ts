@@ -16,10 +16,15 @@ describe("Official 40-intent evaluation (data/intents.json)", () => {
     });
 
     expect(summary.total).toBe(40);
-    expect(summary.passed).toBe(39);
-    expect(summary.accuracy).toBe(97.5);
+    expect(summary.passed).toBe(38);
+    expect(summary.accuracy).toBe(95);
 
-    // Verify #34 ("a dessert under 150" in Hyderabad without tree_nut) fails honestly due to 0 matching catalog dishes
+    // Verify #20 (Mumbai) and #34 (Hyderabad) ("a dessert under 150") fail honestly
+    // due to 0 matching open catalog desserts rather than substituting Street Food or over-budget dishes
+    const case20 = summary.results.find((r) => r.id === 20);
+    expect(case20?.passed).toBe(false);
+    expect(case20?.failures[0]).toContain("got 0");
+
     const case34 = summary.results.find((r) => r.id === 34);
     expect(case34?.passed).toBe(false);
     expect(case34?.failures[0]).toContain("got 0");
@@ -304,7 +309,9 @@ describe("End-to-End AI Scenarios over full official catalog", () => {
     expect(res.status).toBe(200);
     expect(body.recommendations).toEqual([]);
     expect(body.assistantMessage).not.toContain("₹99");
-    expect(body.assistantMessage).toContain("No open-restaurant dishes");
-    expect(body.assistantMessage).toContain("₹184");
+    expect(body.assistantMessage).toContain("couldn't find any available");
+    expect(body.assistantMessage).toContain("Hyderabad");
+    expect(body.assistantMessage).toContain("₹150");
+    expect(body.assistantMessage).toContain("increase your budget");
   });
 });

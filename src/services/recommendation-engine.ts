@@ -1,5 +1,10 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { VegType } from "@/generated/prisma/enums";
+import {
+  buildNoResultsConstraintMessage,
+  filterAndValidateRecommendations,
+  type LockedTurnConstraints,
+} from "@/guardrails/dietary-safety";
 import type { RecommendRequest } from "@/schemas/recommendation";
 import { parseNaturalLanguageRequest } from "@/services/intent-parser";
 import type {
@@ -495,13 +500,8 @@ export async function recommendFood(
       return a.dish.id.localeCompare(b.dish.id);
     });
 
-  const total = scored.length;
-  const totalPages = total === 0 ? 0 : Math.ceil(total / request.limit);
-  const start = (request.page - 1) * request.limit;
-  const pageSlice = scored.slice(start, start + request.limit);
-
-  const recommendations: RecommendationItem[] = pageSlice.map((entry, idx) => ({
-    rank: start + idx + 1,
+  const rawRecommendations: RecommendationItem[] = scored.map((entry, idx) => ({
+    rank: idx + 1,
     matchScore: entry.matchScore,
     reason: entry.reason,
     matchedFactors: entry.matchedFactors,
@@ -521,6 +521,33 @@ export async function recommendFood(
     },
   }));
 
+  const hardConstraints: LockedTurnConstraints = {
+    city: extractedPreferences.city,
+    diet: extractedPreferences.jainFriendly
+      ? "jain"
+      : (extractedPreferences.vegType ?? null),
+    allergens: extractedPreferences.excludedAllergens,
+    maxBudget: extractedPreferences.maxBudget,
+    cuisines: extractedPreferences.cuisines,
+    mealType: extractedPreferences.mealType,
+    foodKeywords: extractedPreferences.foodKeywords,
+  };
+
+  const validatedAll = filterAndValidateRecommendations(
+    rawRecommendations,
+    hardConstraints
+  );
+
+  const total = validatedAll.length;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / request.limit);
+  const start = (request.page - 1) * request.limit;
+  const recommendations: RecommendationItem[] = validatedAll
+    .slice(start, start + request.limit)
+    .map((entry, idx) => ({
+      ...entry,
+      rank: start + idx + 1,
+    }));
+
   const status: RecommendResponse["status"] =
     total === 0
       ? "no_results"
@@ -530,7 +557,7 @@ export async function recommendFood(
 
   const noResultsGuidance =
     total === 0
-      ? await buildNoResultsGuidance(prisma, extractedPreferences)
+      ? await buildNoResultsGuidance(prisma, extractedPreferences, hardConstraints)
       : undefined;
 
   return {
@@ -563,12 +590,13 @@ function toNoResultsAlternative(dish: DishWithRestaurantRecord) {
 
 /**
  * Queries strictly safe (diet + allergen compliant, open restaurant) fallback
- * options from the database when exact recommendation filters yield 0 matches.
- * Never fabricates dishes, restaurants, or prices.
+ * context when exact filters yield 0 matches while returning an honest
+ * no-results message asking before changing constraints.
  */
 async function buildNoResultsGuidance(
   prisma: RecommendationPrismaClient,
-  prefs: ExtractedPreferences
+  prefs: ExtractedPreferences,
+  constraints: LockedTurnConstraints
 ) {
   const safeBase = {
     vegType: prefs.vegType ?? undefined,
@@ -611,43 +639,10 @@ async function buildNoResultsGuidance(
     .slice(0, 4)
     .map(toNoResultsAlternative);
 
-  const constraintParts: string[] = [];
-  if (prefs.city) constraintParts.push(`in ${prefs.city}`);
-  if (prefs.cuisines.length > 0) {
-    constraintParts.push(prefs.cuisines.join("/"));
-  } else if (prefs.mealType) {
-    constraintParts.push(prefs.mealType);
-  }
-  if (prefs.maxBudget !== null) constraintParts.push(`under ₹${prefs.maxBudget}`);
-
-  const constraintSummary =
-    constraintParts.length > 0 ? ` (${constraintParts.join(", ")})` : "";
-
-  const hints: string[] = [];
-  if (inCityAlternatives.length > 0 && prefs.city) {
-    const cheapestInCity = inCityAlternatives[0];
-    hints.push(
-      `The lowest-priced matching open options in ${prefs.city} start at ₹${cheapestInCity.price} (for example, ${cheapestInCity.name} at ${cheapestInCity.restaurant.name})`
-    );
-  }
-  const otherCityOption = crossCityCategoryAlternatives.find(
-    (d) =>
-      !prefs.city || d.restaurant.city.toLowerCase() !== prefs.city.toLowerCase()
-  );
-  if (otherCityOption) {
-    hints.push(
-      `within-budget ${otherCityOption.restaurant.cuisine} options are available in ${otherCityOption.restaurant.city} (such as ${otherCityOption.name} at ${otherCityOption.restaurant.name} for ₹${otherCityOption.price})`
-    );
-  }
-
-  const baseNotice = `No open-restaurant dishes matched every constraint${constraintSummary}.`;
-  const guidanceTail =
-    hints.length > 0
-      ? ` ${hints.join("; ")}.`
-      : " Try increasing your budget or relaxing your city or cuisine filters and I will search again.";
+  const message = buildNoResultsConstraintMessage(constraints);
 
   return {
-    message: `${baseNotice}${guidanceTail}`,
+    message,
     alternatives,
   };
 }
