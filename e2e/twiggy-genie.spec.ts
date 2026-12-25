@@ -301,4 +301,51 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     expect(parsed.restaurant?.id).toBe("R001");
     expect(parsed.totalDishes).toBe(25);
   });
+
+  test("authentication pages and mobile navbar auth navigation render cleanly", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/login");
+    await expect(
+      page.getByRole("heading", { name: "Welcome back" })
+    ).toBeVisible();
+    await expect(page.getByLabel("Email Address")).toBeVisible();
+    await expect(
+      page.getByLabel("Password", { exact: true })
+    ).toBeVisible();
+
+    await page.goto("/signup");
+    await expect(
+      page.getByRole("heading", { name: "Create your Twiggy Genie account" })
+    ).toBeVisible();
+    await expect(page.getByLabel("Full Name")).toBeVisible();
+
+    await page.goto("/forgot-password");
+    await expect(
+      page.getByRole("heading", { name: "Reset your password" })
+    ).toBeVisible();
+
+    await page.goto("/reset-password");
+    await expect(
+      page.getByRole("heading", { name: "Set a new password" })
+    ).toBeVisible();
+
+    await page.goto("/profile");
+    await expect(
+      page.getByRole("heading", { name: "Sign in to view your profile" })
+    ).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/orders");
+    await expect(
+      page.getByRole("heading", { name: "My Orders" })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Toggle mobile menu" }).click();
+    const mobileNav = page.getByLabel("Mobile navigation");
+    await expect(mobileNav.getByRole("link", { name: "Login" })).toBeVisible();
+    await expect(
+      mobileNav.getByRole("link", { name: "Sign Up" })
+    ).toBeVisible();
+  });
 });

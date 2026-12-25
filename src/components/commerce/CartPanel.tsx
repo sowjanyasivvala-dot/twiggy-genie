@@ -13,10 +13,12 @@ import {
   ShoppingBag,
   Trash2,
 } from "lucide-react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
 import { useCart } from "@/components/commerce/CartProvider";
 import { FoodPhoto, uiClasses } from "@/components/ui/DesignSystem";
 
 export function CartPanel() {
+  const { profile } = useOptionalAuth();
   const {
     cart,
     loadingCart,
@@ -33,10 +35,17 @@ export function CartPanel() {
     clearCartError,
   } = useCart();
 
-  const [customerName, setCustomerName] = useState("");
-  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [customerNameDraft, setCustomerNameDraft] = useState<string | null>(
+    null
+  );
+  const [deliveryAddressDraft, setDeliveryAddressDraft] = useState<
+    string | null
+  >(null);
   const [notes, setNotes] = useState("");
   const [refreshingOrder, setRefreshingOrder] = useState(false);
+
+  const customerName = customerNameDraft ?? profile?.fullName ?? "";
+  const deliveryAddress = deliveryAddressDraft ?? profile?.defaultAddress ?? "";
 
   async function handleCheckoutSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -305,7 +314,7 @@ export function CartPanel() {
                 type="text"
                 maxLength={100}
                 value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
+                onChange={(e) => setCustomerNameDraft(e.target.value)}
                 placeholder="e.g. Aarav"
                 className={`${uiClasses.inputField} py-2 text-xs`}
               />
@@ -323,7 +332,7 @@ export function CartPanel() {
                 type="text"
                 maxLength={300}
                 value={deliveryAddress}
-                onChange={(e) => setDeliveryAddress(e.target.value)}
+                onChange={(e) => setDeliveryAddressDraft(e.target.value)}
                 placeholder="e.g. 12th Main, Indiranagar, Bengaluru"
                 className={`${uiClasses.inputField} py-2 text-xs`}
               />

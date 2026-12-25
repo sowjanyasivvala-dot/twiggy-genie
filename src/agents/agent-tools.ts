@@ -59,6 +59,7 @@ export interface ToolExecutionContext {
   prisma: AgentPrismaClient;
   session: AgentSessionState;
   userMessage: string;
+  userId?: string | null;
   confirmOrderFlag?: boolean;
   isDirectMcpCall?: boolean;
   userProfile?: RecommendRequest["profile"];
@@ -661,10 +662,15 @@ export async function executeAgentTool(
           }
         }
 
-        const cart = await addToCart(ctx.prisma, ctx.session.sessionId, {
-          dishId,
-          quantity: parsed.data.quantity,
-        });
+        const cart = await addToCart(
+          ctx.prisma,
+          ctx.session.sessionId,
+          {
+            dishId,
+            quantity: parsed.data.quantity,
+          },
+          ctx.userId
+        );
         ctx.session.pendingOrderConfirmation = false;
 
         return {
@@ -825,12 +831,17 @@ export async function executeAgentTool(
           };
         }
 
-        const order = await createOrder(ctx.prisma, ctx.session.sessionId, {
-          idempotencyKey: parsed.data.idempotencyKey,
-          customerName: parsed.data.customerName,
-          deliveryAddress: parsed.data.deliveryAddress,
-          notes: parsed.data.notes,
-        });
+        const order = await createOrder(
+          ctx.prisma,
+          ctx.session.sessionId,
+          {
+            idempotencyKey: parsed.data.idempotencyKey,
+            customerName: parsed.data.customerName,
+            deliveryAddress: parsed.data.deliveryAddress,
+            notes: parsed.data.notes,
+          },
+          ctx.userId
+        );
         ctx.session.pendingOrderConfirmation = false;
         ctx.session.lastOrderId = order.id;
 

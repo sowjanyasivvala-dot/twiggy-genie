@@ -3,7 +3,12 @@ import {
   PersistentConversationRepository,
   type ConversationPrismaClient,
 } from "@/agents/conversation-memory";
+import {
+  extractUserIdFromSessionId,
+  resolveAuthorizedActor,
+} from "@/lib/auth/session-guard";
 import { getPrismaClient } from "@/lib/prisma";
+import type { AuthenticatedUser } from "@/lib/supabase/server";
 import {
   AgentSessionIdSchema,
   ConversationIdSchema,
@@ -15,13 +20,31 @@ import {
   parseJsonBody,
   validationErrorResponse,
 } from "@/services/commerce-helpers";
+import {
+  getOrCreateUserProfile,
+  type UserProfilePrismaClient,
+} from "@/services/user-profile-service";
 
-function resolveRequiredAgentSessionId(request: Request): string {
+async function resolveConversationActor(
+  request: Request,
+  explicitSessionId?: string,
+  prisma?: ConversationPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
+) {
   const { searchParams } = new URL(request.url);
   const candidate =
-    searchParams.get("sessionId") ?? request.headers.get("x-session-id") ?? "";
+    explicitSessionId ??
+    searchParams.get("sessionId") ??
+    request.headers.get("x-session-id") ??
+    "";
 
-  const parsed = AgentSessionIdSchema.safeParse(candidate);
+  const actor = await resolveAuthorizedActor(
+    request,
+    candidate || undefined,
+    getUser ? { getUser } : undefined
+  );
+
+  const parsed = AgentSessionIdSchema.safeParse(actor.sessionId);
   if (!parsed.success) {
     throw new CommerceServiceError(
       400,
@@ -29,7 +52,20 @@ function resolveRequiredAgentSessionId(request: Request): string {
       parsed.error.issues[0]?.message ?? "A valid sessionId is required."
     );
   }
-  return parsed.data;
+
+  if (
+    actor.authUser &&
+    prisma &&
+    "userProfile" in prisma &&
+    (prisma as unknown as { userProfile?: unknown }).userProfile
+  ) {
+    await getOrCreateUserProfile(
+      prisma as unknown as UserProfilePrismaClient,
+      actor.authUser
+    );
+  }
+
+  return { sessionId: parsed.data, userId: actor.userId };
 }
 
 /**
@@ -37,12 +73,18 @@ function resolveRequiredAgentSessionId(request: Request): string {
  */
 export async function handleListConversations(
   request: Request,
-  prismaClient?: ConversationPrismaClient
+  prismaClient?: ConversationPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
-    const sessionId = resolveRequiredAgentSessionId(request);
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as ConversationPrismaClient);
+    const { sessionId } = await resolveConversationActor(
+      request,
+      undefined,
+      prisma,
+      getUser
+    );
     const repo = new PersistentConversationRepository(prisma);
     const conversations = await repo.listConversations(sessionId);
     return NextResponse.json({ conversations }, { status: 200 });
@@ -56,7 +98,8 @@ export async function handleListConversations(
  */
 export async function handleCreateConversation(
   request: Request,
-  prismaClient?: ConversationPrismaClient
+  prismaClient?: ConversationPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
     const body = await parseJsonBody(request);
@@ -70,12 +113,19 @@ export async function handleCreateConversation(
 
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as ConversationPrismaClient);
+    const { sessionId, userId } = await resolveConversationActor(
+      request,
+      parsed.data.sessionId,
+      prisma,
+      getUser
+    );
     const repo = new PersistentConversationRepository(prisma);
-    const conversation = await repo.createConversation(parsed.data.sessionId, {
+    const conversation = await repo.createConversation(sessionId, {
       title: parsed.data.title,
       dietPreference: parsed.data.dietPreference,
       budgetPreference: parsed.data.budgetPreference,
       allergenPreferences: parsed.data.allergenPreferences,
+      userId,
     });
     return NextResponse.json({ conversation }, { status: 201 });
   } catch (error) {
@@ -89,7 +139,8 @@ export async function handleCreateConversation(
 export async function handleGetConversation(
   request: Request,
   rawId: string,
-  prismaClient?: ConversationPrismaClient
+  prismaClient?: ConversationPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const idParsed = ConversationIdSchema.safeParse(rawId);
   if (!idParsed.success) {
@@ -100,9 +151,14 @@ export async function handleGetConversation(
   }
 
   try {
-    const sessionId = resolveRequiredAgentSessionId(request);
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as ConversationPrismaClient);
+    const { sessionId } = await resolveConversationActor(
+      request,
+      undefined,
+      prisma,
+      getUser
+    );
     const repo = new PersistentConversationRepository(prisma);
     const conversation = await repo.getConversationDetail(
       sessionId,
@@ -129,7 +185,8 @@ export async function handleGetConversation(
 export async function handleDeleteConversation(
   request: Request,
   rawId: string,
-  prismaClient?: ConversationPrismaClient
+  prismaClient?: ConversationPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const idParsed = ConversationIdSchema.safeParse(rawId);
   if (!idParsed.success) {
@@ -140,9 +197,14 @@ export async function handleDeleteConversation(
   }
 
   try {
-    const sessionId = resolveRequiredAgentSessionId(request);
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as ConversationPrismaClient);
+    const { sessionId } = await resolveConversationActor(
+      request,
+      undefined,
+      prisma,
+      getUser
+    );
     const repo = new PersistentConversationRepository(prisma);
     const deleted = await repo.deleteConversation(sessionId, idParsed.data);
     if (!deleted) {
@@ -162,3 +224,5 @@ export async function handleDeleteConversation(
     return handleCommerceError(error, "Delete Conversation API");
   }
 }
+
+export { extractUserIdFromSessionId };

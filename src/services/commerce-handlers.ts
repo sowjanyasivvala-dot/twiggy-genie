@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  assertResourceOwnership,
+  resolveAuthorizedActor,
+} from "@/lib/auth/session-guard";
 import { getPrismaClient } from "@/lib/prisma";
+import type { AuthenticatedUser } from "@/lib/supabase/server";
 import {
   AddToCartSchema,
   CreateOrderSchema,
@@ -24,7 +29,6 @@ import {
   handleCommerceError,
   parseJsonBody,
   parseOptionalJsonObject,
-  resolveSessionId,
   validationErrorResponse,
 } from "@/services/commerce-helpers";
 import {
@@ -34,6 +38,28 @@ import {
   transitionOrderStatus,
   type OrderPrismaClient,
 } from "@/services/order-service";
+import {
+  getOrCreateUserProfile,
+  type UserProfilePrismaClient,
+} from "@/services/user-profile-service";
+
+async function ensureAuthUserProfileIfSupported(
+  prisma: unknown,
+  authUser: AuthenticatedUser | null
+) {
+  if (
+    authUser &&
+    prisma &&
+    typeof prisma === "object" &&
+    "userProfile" in prisma &&
+    (prisma as { userProfile?: unknown }).userProfile
+  ) {
+    await getOrCreateUserProfile(
+      prisma as UserProfilePrismaClient,
+      authUser
+    );
+  }
+}
 import {
   searchDishesPaginated,
   type RecommendationPrismaClient,
@@ -135,13 +161,18 @@ export async function handleGetRestaurantMenu(
  */
 export async function handleGetCart(
   request: Request,
-  prismaClient?: CartPrismaClient
+  prismaClient?: CartPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
-    const sessionId = resolveSessionId(request);
+    const actor = await resolveAuthorizedActor(
+      request,
+      undefined,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
-    const cart = await getCart(prisma, sessionId);
+    const cart = await getCart(prisma, actor.sessionId);
     return NextResponse.json({ cart }, { status: 200 });
   } catch (error) {
     return handleCommerceError(error, "Get Cart API");
@@ -153,7 +184,8 @@ export async function handleGetCart(
  */
 export async function handleAddToCart(
   request: Request,
-  prismaClient?: CartPrismaClient
+  prismaClient?: CartPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
     const body = await parseJsonBody(request);
@@ -165,13 +197,23 @@ export async function handleAddToCart(
       );
     }
 
-    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const actor = await resolveAuthorizedActor(
+      request,
+      parsed.data.sessionId,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
-    const cart = await addToCart(prisma, sessionId, {
-      dishId: parsed.data.dishId,
-      quantity: parsed.data.quantity,
-    });
+    await ensureAuthUserProfileIfSupported(prisma, actor.authUser);
+    const cart = await addToCart(
+      prisma,
+      actor.sessionId,
+      {
+        dishId: parsed.data.dishId,
+        quantity: parsed.data.quantity,
+      },
+      actor.userId
+    );
     return NextResponse.json({ cart }, { status: 200 });
   } catch (error) {
     return handleCommerceError(error, "Add to Cart API");
@@ -183,7 +225,8 @@ export async function handleAddToCart(
  */
 export async function handleUpdateCart(
   request: Request,
-  prismaClient?: CartPrismaClient
+  prismaClient?: CartPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
     const body = await parseJsonBody(request);
@@ -195,10 +238,14 @@ export async function handleUpdateCart(
       );
     }
 
-    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const actor = await resolveAuthorizedActor(
+      request,
+      parsed.data.sessionId,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
-    const cart = await updateCartItem(prisma, sessionId, {
+    const cart = await updateCartItem(prisma, actor.sessionId, {
       dishId: parsed.data.dishId,
       quantity: parsed.data.quantity,
     });
@@ -213,7 +260,8 @@ export async function handleUpdateCart(
  */
 export async function handleDeleteCart(
   request: Request,
-  prismaClient?: CartPrismaClient
+  prismaClient?: CartPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
     const bodyObj = await parseOptionalJsonObject(request);
@@ -237,10 +285,18 @@ export async function handleDeleteCart(
       );
     }
 
-    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const actor = await resolveAuthorizedActor(
+      request,
+      parsed.data.sessionId,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
-    const cart = await removeCartItem(prisma, sessionId, parsed.data.dishId);
+    const cart = await removeCartItem(
+      prisma,
+      actor.sessionId,
+      parsed.data.dishId
+    );
     return NextResponse.json({ cart }, { status: 200 });
   } catch (error) {
     return handleCommerceError(error, "Delete Cart API");
@@ -252,7 +308,8 @@ export async function handleDeleteCart(
  */
 export async function handleCreateOrder(
   request: Request,
-  prismaClient?: OrderPrismaClient
+  prismaClient?: OrderPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
     const bodyObj = await parseOptionalJsonObject(request);
@@ -271,10 +328,20 @@ export async function handleCreateOrder(
       );
     }
 
-    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const actor = await resolveAuthorizedActor(
+      request,
+      parsed.data.sessionId,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
-    const order = await createOrder(prisma, sessionId, parsed.data);
+    await ensureAuthUserProfileIfSupported(prisma, actor.authUser);
+    const order = await createOrder(
+      prisma,
+      actor.sessionId,
+      parsed.data,
+      actor.userId
+    );
     return NextResponse.json({ order }, { status: 201 });
   } catch (error) {
     return handleCommerceError(error, "Create Order API");
@@ -285,9 +352,10 @@ export async function handleCreateOrder(
  * Handles GET /api/orders/[id].
  */
 export async function handleGetOrder(
-  _request: Request,
+  request: Request,
   rawId: string,
-  prismaClient?: OrderPrismaClient
+  prismaClient?: OrderPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const idParsed = OrderIdSchema.safeParse(rawId);
   if (!idParsed.success) {
@@ -298,6 +366,11 @@ export async function handleGetOrder(
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     const order = await getOrderById(prisma, idParsed.data);
+    await assertResourceOwnership(
+      request,
+      { userId: order.userId, sessionId: order.sessionId },
+      getUser ? { getUser } : undefined
+    );
     return NextResponse.json({ order }, { status: 200 });
   } catch (error) {
     return handleCommerceError(error, "Get Order API");
@@ -309,26 +382,27 @@ export async function handleGetOrder(
  */
 export async function handleListOrders(
   request: Request,
-  prismaClient?: OrderPrismaClient
+  prismaClient?: OrderPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const rawParams = searchParamsToRecord(request.url);
-  if (!rawParams.sessionId) {
-    try {
-      rawParams.sessionId = resolveSessionId(request);
-    } catch {
-      // let Zod produce structured error
-    }
-  }
-
-  const parsed = OrdersQuerySchema.safeParse(rawParams);
-  if (!parsed.success) {
-    return validationErrorResponse(
-      "Invalid orders query parameters.",
-      parsed.error.issues
-    );
-  }
 
   try {
+    const actor = await resolveAuthorizedActor(
+      request,
+      rawParams.sessionId,
+      getUser ? { getUser } : undefined
+    );
+    rawParams.sessionId = actor.sessionId;
+
+    const parsed = OrdersQuerySchema.safeParse(rawParams);
+    if (!parsed.success) {
+      return validationErrorResponse(
+        "Invalid orders query parameters.",
+        parsed.error.issues
+      );
+    }
+
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     const result = await listOrdersBySession(prisma, parsed.data.sessionId, {
@@ -348,7 +422,8 @@ export async function handleListOrders(
 export async function handleTransitionOrderStatus(
   request: Request,
   rawId: string,
-  prismaClient?: OrderPrismaClient
+  prismaClient?: OrderPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const idParsed = OrderIdSchema.safeParse(rawId);
   if (!idParsed.success) {
@@ -365,13 +440,17 @@ export async function handleTransitionOrderStatus(
       );
     }
 
-    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const actor = await resolveAuthorizedActor(
+      request,
+      parsed.data.sessionId,
+      getUser ? { getUser } : undefined
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     const order = await transitionOrderStatus(
       prisma,
       idParsed.data,
-      sessionId,
+      actor.sessionId,
       parsed.data.status,
       parsed.data.note
     );

@@ -9,6 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
+import { formatUserSessionId } from "@/lib/auth/session-shared";
 import type { CartSummary, OrderView } from "@/types/commerce";
 
 const SESSION_STORAGE_KEY = "twiggy_genie_cart_session_v1";
@@ -74,6 +76,7 @@ interface CartContextValue {
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
+  const { user, loadingAuth } = useOptionalAuth();
   const [sessionId, setSessionId] = useState<string>("");
   const [cart, setCart] = useState<CartSummary>(EMPTY_CART);
   const [loadingCart, setLoadingCart] = useState<boolean>(true);
@@ -84,43 +87,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>("");
 
-  const refreshCart = useCallback(async (activeSessionId: string) => {
-    if (!activeSessionId) {
+  useEffect(() => {
+    if (loadingAuth) {
       return;
     }
-    setLoadingCart(true);
-    try {
-      const response = await fetch(
-        `/api/cart?sessionId=${encodeURIComponent(activeSessionId)}`,
-        { cache: "no-store" }
-      );
-      const data = (await response.json()) as {
-        cart?: CartSummary;
-        error?: string;
-      };
-      if (response.ok && data.cart) {
-        setCart(data.cart);
-        setCartError(null);
-      } else if (data.error) {
-        setCartError(data.error);
-      }
-    } catch {
-      setCartError("Unable to load cart right now.");
-    } finally {
-      setLoadingCart(false);
-    }
-  }, []);
 
-  useEffect(() => {
     let cancelled = false;
 
-    async function loadInitialCart() {
-      let resolved = window.localStorage.getItem(SESSION_STORAGE_KEY);
-      if (!resolved) {
-        resolved = createClientSessionId();
-        window.localStorage.setItem(SESSION_STORAGE_KEY, resolved);
+    async function loadSessionCart() {
+      let resolved: string;
+      if (user) {
+        resolved = formatUserSessionId(user.id);
+      } else {
+        const stored = window.localStorage.getItem(SESSION_STORAGE_KEY);
+        if (stored && !stored.startsWith("usr_")) {
+          resolved = stored;
+        } else {
+          resolved = createClientSessionId();
+          window.localStorage.setItem(SESSION_STORAGE_KEY, resolved);
+        }
       }
 
+      setLoadingCart(true);
       try {
         const response = await fetch(
           `/api/cart?sessionId=${encodeURIComponent(resolved)}`,
@@ -151,11 +139,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    void loadInitialCart();
+    void loadSessionCart();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadingAuth, user]);
 
   const addToCart = useCallback(
     async (dishId: string, quantity = 1): Promise<boolean> => {
@@ -307,7 +295,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
         if (!response.ok) {
           if (response.status === 409 && data.order) {
             setLastOrder(data.order);
-            await refreshCart(sessionId);
             return data.order;
           }
           setCartError(data.error ?? "Could not place order.");
@@ -328,7 +315,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setSubmittingOrder(false);
       }
     },
-    [sessionId, submittingOrder, checkoutIdempotencyKey, refreshCart]
+    [sessionId, submittingOrder, checkoutIdempotencyKey]
   );
 
   const refreshOrderStatus = useCallback(
