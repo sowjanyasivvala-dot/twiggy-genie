@@ -240,9 +240,11 @@ export async function executeDiscoveryMcpTool(
           vegType: parsed.data.vegType,
           jainFriendly: parsed.data.jainFriendly,
           maxPrice: parsed.data.maxPrice,
+          minRating: parsed.data.minRating,
           excludeAllergens: parsed.data.excludeAllergens,
           city: parsed.data.city,
           isOpenOnly: parsed.data.isOpenOnly,
+          sortBy: parsed.data.sortBy,
           limit: parsed.data.limit,
         });
 

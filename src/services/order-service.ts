@@ -22,6 +22,32 @@ export interface OrderCartItemRecord {
   };
 }
 
+export const ORDER_STATUS_TRANSITIONS: Record<
+  OrderStatus,
+  readonly OrderStatus[]
+> = {
+  confirmed: ["preparing", "cancelled"],
+  preparing: ["out_for_delivery", "cancelled"],
+  out_for_delivery: ["delivered"],
+  delivered: [],
+  cancelled: [],
+};
+
+export function isValidOrderTransition(
+  from: OrderStatus,
+  to: OrderStatus
+): boolean {
+  return ORDER_STATUS_TRANSITIONS[from].includes(to);
+}
+
+export interface OrderStatusHistoryRow {
+  id: string;
+  order_id: string;
+  status: OrderStatus;
+  note: string | null;
+  changed_at: Date;
+}
+
 export interface OrderRecord {
   id: string;
   session_id: string;
@@ -47,13 +73,17 @@ export interface OrderRecord {
     line_total: number;
     prep_minutes: number;
   }>;
+  status_history?: OrderStatusHistoryRow[];
 }
 
 export interface OrderTransactionClient {
   order: {
     findUnique: (args: {
       where: { id?: string; idempotency_key?: string };
-      include: { items: true };
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
     }) => Promise<OrderRecord | null>;
     create: (args: {
       data: {
@@ -82,8 +112,33 @@ export interface OrderTransactionClient {
             prep_minutes: number;
           }>;
         };
+        status_history?: {
+          create: Array<{
+            status: OrderStatus;
+            note: string | null;
+          }>;
+        };
       };
-      include: { items: true };
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
+    }) => Promise<OrderRecord>;
+    update?: (args: {
+      where: { id: string };
+      data: {
+        status: OrderStatus;
+        status_history?: {
+          create: Array<{
+            status: OrderStatus;
+            note: string | null;
+          }>;
+        };
+      };
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
     }) => Promise<OrderRecord>;
   };
   cart: {
@@ -122,8 +177,40 @@ export interface OrderPrismaClient {
   order: {
     findUnique: (args: {
       where: { id?: string; idempotency_key?: string };
-      include: { items: true };
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
     }) => Promise<OrderRecord | null>;
+    findMany?: (args: {
+      where?: { session_id?: string; status?: OrderStatus };
+      skip?: number;
+      take?: number;
+      orderBy?: Array<{ created_at: "desc" | "asc" }>;
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
+    }) => Promise<OrderRecord[]>;
+    count?: (args: {
+      where?: { session_id?: string; status?: OrderStatus };
+    }) => Promise<number>;
+    update?: (args: {
+      where: { id: string };
+      data: {
+        status: OrderStatus;
+        status_history?: {
+          create: Array<{
+            status: OrderStatus;
+            note: string | null;
+          }>;
+        };
+      };
+      include: {
+        items: true;
+        status_history?: { orderBy: { changed_at: "asc" } };
+      };
+    }) => Promise<OrderRecord>;
   };
   $transaction: <T>(
     fn: (tx: OrderTransactionClient) => Promise<T>
@@ -195,6 +282,23 @@ export function calculateEstimatedEtaMinutes(
 }
 
 export function formatOrder(record: OrderRecord): OrderView {
+  const statusHistory =
+    record.status_history && record.status_history.length > 0
+      ? record.status_history.map((entry) => ({
+          id: entry.id,
+          status: entry.status,
+          note: entry.note,
+          changedAt: entry.changed_at.toISOString(),
+        }))
+      : [
+          {
+            id: `${record.id}_init`,
+            status: record.status,
+            note: "Order recorded by backend service.",
+            changedAt: record.created_at.toISOString(),
+          },
+        ];
+
   return {
     id: record.id,
     sessionId: record.session_id,
@@ -221,6 +325,7 @@ export function formatOrder(record: OrderRecord): OrderView {
       lineTotal: item.line_total,
       prepMinutes: item.prep_minutes,
     })),
+    statusHistory,
   };
 }
 
@@ -361,8 +466,19 @@ export async function createOrder(
           items: {
             create: orderItemsData,
           },
+          status_history: {
+            create: [
+              {
+                status: "confirmed",
+                note: "Order confirmed and locked to verified catalog prices.",
+              },
+            ],
+          },
         },
-        include: { items: true },
+        include: {
+          items: true,
+          status_history: { orderBy: { changed_at: "asc" } },
+        },
       });
     });
 
@@ -375,7 +491,10 @@ export async function createOrder(
     if (idempotencyKey && isUniqueConstraintError(error)) {
       const existing = await prisma.order.findUnique({
         where: { idempotency_key: idempotencyKey },
-        include: { items: true },
+        include: {
+          items: true,
+          status_history: { orderBy: { changed_at: "asc" } },
+        },
       });
       if (existing) {
         throw new CommerceServiceError(
@@ -392,7 +511,7 @@ export async function createOrder(
 }
 
 /**
- * Retrieves an order by its unique ID along with its line items.
+ * Retrieves an order by its unique ID along with its line items and status history.
  */
 export async function getOrderById(
   prisma: OrderPrismaClient,
@@ -400,7 +519,10 @@ export async function getOrderById(
 ): Promise<OrderView> {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    include: { items: true },
+    include: {
+      items: true,
+      status_history: { orderBy: { changed_at: "asc" } },
+    },
   });
 
   if (!order) {
@@ -412,4 +534,131 @@ export async function getOrderById(
   }
 
   return formatOrder(order);
+}
+
+/**
+ * Lists orders for a session ordered newest-first with optional status filter.
+ */
+export async function listOrdersBySession(
+  prisma: OrderPrismaClient,
+  sessionId: string,
+  options?: { status?: OrderStatus; page?: number; limit?: number }
+) {
+  if (!prisma.order.findMany || !prisma.order.count) {
+    throw new CommerceServiceError(
+      501,
+      "ORDER_HISTORY_UNSUPPORTED",
+      "Order history listing is not available on this database client."
+    );
+  }
+
+  const page = options?.page ?? 1;
+  const limit = options?.limit ?? 20;
+  const where = {
+    session_id: sessionId,
+    ...(options?.status ? { status: options.status } : {}),
+  };
+
+  const [records, total] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: [{ created_at: "desc" }],
+      include: {
+        items: true,
+        status_history: { orderBy: { changed_at: "asc" } },
+      },
+    }),
+    prisma.order.count({ where }),
+  ]);
+
+  return {
+    orders: records.map(formatOrder),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / limit),
+    },
+  };
+}
+
+/**
+ * Validates and applies an order state transition (including cancellation)
+ * scoped to the owning session and appends an audit entry to status_history.
+ */
+export async function transitionOrderStatus(
+  prisma: OrderPrismaClient,
+  orderId: string,
+  sessionId: string,
+  nextStatus: OrderStatus,
+  note?: string
+): Promise<OrderView> {
+  if (!prisma.order.update) {
+    throw new CommerceServiceError(
+      501,
+      "ORDER_UPDATE_UNSUPPORTED",
+      "Order status updates are not available on this database client."
+    );
+  }
+
+  const existing = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: {
+      items: true,
+      status_history: { orderBy: { changed_at: "asc" } },
+    },
+  });
+
+  if (!existing) {
+    throw new CommerceServiceError(
+      404,
+      "ORDER_NOT_FOUND",
+      `Order "${orderId}" was not found.`
+    );
+  }
+
+  if (existing.session_id !== sessionId) {
+    throw new CommerceServiceError(
+      403,
+      "UNAUTHORIZED_SESSION_ACCESS",
+      "You are not authorized to update orders belonging to another session."
+    );
+  }
+
+  if (existing.status === nextStatus) {
+    return formatOrder(existing);
+  }
+
+  if (!isValidOrderTransition(existing.status, nextStatus)) {
+    throw new CommerceServiceError(
+      409,
+      "INVALID_ORDER_TRANSITION",
+      `Cannot transition order "${orderId}" from "${existing.status}" to "${nextStatus}".`
+    );
+  }
+
+  const updated = await prisma.order.update({
+    where: { id: orderId },
+    data: {
+      status: nextStatus,
+      status_history: {
+        create: [
+          {
+            status: nextStatus,
+            note:
+              note ??
+              `Status updated from ${existing.status} to ${nextStatus}.`,
+          },
+        ],
+      },
+    },
+    include: {
+      items: true,
+      status_history: { orderBy: { changed_at: "asc" } },
+    },
+  });
+
+  return formatOrder(updated);
 }

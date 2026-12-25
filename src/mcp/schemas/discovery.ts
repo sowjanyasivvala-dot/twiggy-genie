@@ -49,9 +49,13 @@ export const SearchDishesInputSchema = z
     vegType: z.enum(["veg", "egg", "nonveg"]).optional(),
     jainFriendly: z.boolean().optional(),
     maxPrice: z.number().int().positive().max(100000).optional(),
+    minRating: z.number().min(0).max(5).optional(),
     excludeAllergens: z.array(z.string().trim().min(1).max(40)).max(15).optional(),
     city: z.string().trim().min(1).max(60).optional(),
     isOpenOnly: z.boolean().optional().default(true),
+    sortBy: z
+      .enum(["rating", "price", "price_asc", "price_desc", "prep_minutes"])
+      .optional(),
     limit: z.number().int().min(1).max(20).optional().default(10),
   })
   .strict();

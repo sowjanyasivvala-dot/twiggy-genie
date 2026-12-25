@@ -4,11 +4,14 @@ import {
   AddToCartSchema,
   CreateOrderSchema,
   DeleteCartSchema,
+  DishesSearchQuerySchema,
   MenuQuerySchema,
   OrderIdSchema,
+  OrdersQuerySchema,
   RestaurantIdSchema,
   RestaurantsQuerySchema,
   UpdateCartSchema,
+  UpdateOrderStatusSchema,
 } from "@/schemas/commerce";
 import {
   addToCart,
@@ -27,8 +30,14 @@ import {
 import {
   createOrder,
   getOrderById,
+  listOrdersBySession,
+  transitionOrderStatus,
   type OrderPrismaClient,
 } from "@/services/order-service";
+import {
+  searchDishesPaginated,
+  type RecommendationPrismaClient,
+} from "@/services/recommendation-engine";
 import {
   getRestaurantMenu,
   listRestaurants,
@@ -292,5 +301,138 @@ export async function handleGetOrder(
     return NextResponse.json({ order }, { status: 200 });
   } catch (error) {
     return handleCommerceError(error, "Get Order API");
+  }
+}
+
+/**
+ * Handles GET /api/orders?sessionId=... (paginated order history).
+ */
+export async function handleListOrders(
+  request: Request,
+  prismaClient?: OrderPrismaClient
+): Promise<NextResponse> {
+  const rawParams = searchParamsToRecord(request.url);
+  if (!rawParams.sessionId) {
+    try {
+      rawParams.sessionId = resolveSessionId(request);
+    } catch {
+      // let Zod produce structured error
+    }
+  }
+
+  const parsed = OrdersQuerySchema.safeParse(rawParams);
+  if (!parsed.success) {
+    return validationErrorResponse(
+      "Invalid orders query parameters.",
+      parsed.error.issues
+    );
+  }
+
+  try {
+    const prisma =
+      prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
+    const result = await listOrdersBySession(prisma, parsed.data.sessionId, {
+      status: parsed.data.status,
+      page: parsed.data.page,
+      limit: parsed.data.limit,
+    });
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return handleCommerceError(error, "List Orders API");
+  }
+}
+
+/**
+ * Handles PATCH /api/orders/[id] for valid state transitions & cancellations.
+ */
+export async function handleTransitionOrderStatus(
+  request: Request,
+  rawId: string,
+  prismaClient?: OrderPrismaClient
+): Promise<NextResponse> {
+  const idParsed = OrderIdSchema.safeParse(rawId);
+  if (!idParsed.success) {
+    return validationErrorResponse("Invalid order ID.", idParsed.error.issues);
+  }
+
+  try {
+    const body = await parseJsonBody(request);
+    const parsed = UpdateOrderStatusSchema.safeParse(body);
+    if (!parsed.success) {
+      return validationErrorResponse(
+        "Invalid order status transition request.",
+        parsed.error.issues
+      );
+    }
+
+    const sessionId = resolveSessionId(request, parsed.data.sessionId);
+    const prisma =
+      prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
+    const order = await transitionOrderStatus(
+      prisma,
+      idParsed.data,
+      sessionId,
+      parsed.data.status,
+      parsed.data.note
+    );
+    return NextResponse.json({ order }, { status: 200 });
+  } catch (error) {
+    return handleCommerceError(error, "Transition Order Status API");
+  }
+}
+
+/**
+ * Handles GET /api/dishes for combined advanced dish search.
+ */
+export async function handleSearchDishes(
+  request: Request,
+  prismaClient?: RecommendationPrismaClient
+): Promise<NextResponse> {
+  const rawParams = searchParamsToRecord(request.url);
+  if (rawParams.q && !rawParams.query) {
+    rawParams.query = rawParams.q;
+    delete rawParams.q;
+  }
+
+  const parsed = DishesSearchQuerySchema.safeParse(rawParams);
+  if (!parsed.success) {
+    return validationErrorResponse(
+      "Invalid dish search query parameters.",
+      parsed.error.issues
+    );
+  }
+
+  try {
+    const excludeAllergens = parsed.data.excludeAllergens
+      ? parsed.data.excludeAllergens
+          .split(",")
+          .map((item) => item.trim().toLowerCase())
+          .filter(Boolean)
+      : undefined;
+
+    const prisma =
+      prismaClient ??
+      (getPrismaClient() as unknown as RecommendationPrismaClient);
+    const result = await searchDishesPaginated(prisma, {
+      query: parsed.data.query,
+      city: parsed.data.city,
+      cuisine: parsed.data.cuisine,
+      vegType: parsed.data.vegType,
+      jainFriendly:
+        parsed.data.jainFriendly === undefined
+          ? undefined
+          : parsed.data.jainFriendly === "true",
+      maxPrice: parsed.data.maxBudget,
+      minRating: parsed.data.minRating,
+      excludeAllergens,
+      isOpenOnly: parsed.data.isOpenOnly === "true",
+      category: parsed.data.category,
+      sortBy: parsed.data.sortBy,
+      page: parsed.data.page,
+      limit: parsed.data.limit,
+    });
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return handleCommerceError(error, "Dishes Search API");
   }
 }

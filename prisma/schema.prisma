@@ -38,6 +38,9 @@ model Restaurant {
 
   @@index([city])
   @@index([cuisine])
+  @@index([is_open, rating])
+  @@index([city, is_open, rating])
+  @@index([cuisine, is_open])
   @@map("restaurants")
 }
 
@@ -58,6 +61,9 @@ model Dish {
 
   @@index([restaurant_id])
   @@index([veg_type])
+  @@index([restaurant_id, rating])
+  @@index([veg_type, jain_friendly, price])
+  @@index([price, rating])
   @@map("dishes")
 }
 
@@ -88,26 +94,40 @@ model CartItem {
 }
 
 model Order {
-  id                    String      @id
+  id                    String               @id
   session_id            String
-  idempotency_key       String?     @unique
-  status                OrderStatus @default(confirmed)
+  idempotency_key       String?              @unique
+  status                OrderStatus          @default(confirmed)
   customer_name         String?
   delivery_address      String?
   delivery_lat          Float?
   delivery_lng          Float?
   notes                 String?
   subtotal              Int
-  delivery_fee          Int         @default(0)
+  delivery_fee          Int                  @default(0)
   total                 Int
   estimated_eta_minutes Int
-  created_at            DateTime    @default(now())
-  updated_at            DateTime    @updatedAt
+  created_at            DateTime             @default(now())
+  updated_at            DateTime             @updatedAt
   items                 OrderItem[]
+  status_history        OrderStatusHistory[]
 
   @@index([session_id])
+  @@index([session_id, created_at])
   @@index([status])
   @@map("orders")
+}
+
+model OrderStatusHistory {
+  id         String      @id @default(cuid())
+  order_id   String
+  status     OrderStatus
+  note       String?
+  changed_at DateTime    @default(now())
+  order      Order       @relation(fields: [order_id], references: [id], onDelete: Cascade)
+
+  @@index([order_id, changed_at])
+  @@map("order_status_history")
 }
 
 model OrderItem {

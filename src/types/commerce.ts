@@ -103,6 +103,13 @@ export interface OrderItemView {
   prepMinutes: number;
 }
 
+export interface OrderStatusHistoryEntry {
+  id: string;
+  status: OrderStatus;
+  note: string | null;
+  changedAt: string;
+}
+
 export interface OrderView {
   id: string;
   sessionId: string;
@@ -119,8 +126,42 @@ export interface OrderView {
   createdAt: string;
   updatedAt: string;
   items: OrderItemView[];
+  statusHistory?: OrderStatusHistoryEntry[];
 }
 
 export interface OrderResponse {
   order: OrderView;
+}
+
+export interface OrdersListResponse {
+  orders: OrderView[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface DishSearchItem extends MenuDish {
+  restaurant: {
+    id: string;
+    name: string;
+    city: string;
+    cuisine: string;
+    rating: number;
+    open_hours: string;
+    is_open: boolean;
+    price_band: number;
+  };
+}
+
+export interface DishSearchResponse {
+  dishes: DishSearchItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }

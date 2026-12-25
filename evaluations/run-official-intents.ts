@@ -86,7 +86,8 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
     const s = JSON.stringify(where ?? {});
     const vegMatch = s.match(/"veg_type":"(veg|egg|nonveg)"/);
     const jainMatch = s.match(/"jain_friendly":(true|false)/);
-    const priceMatch = s.match(/"lte":(\d+)/);
+    const priceMatch = s.match(/"price":\{"lte":(\d+)/);
+    const minRatingMatch = s.match(/"rating":\{"gte":(\d+(?:\.\d+)?)/);
     const openMatch = s.match(/"is_open":(true|false)/);
     const cityMatch =
       s.match(/"city":\{"equals":"([^"]+)"/) ??
@@ -99,6 +100,7 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
       vegType: vegMatch?.[1],
       jainFriendly: jainMatch ? jainMatch[1] === "true" : undefined,
       maxPrice: priceMatch ? Number(priceMatch[1]) : undefined,
+      minRating: minRatingMatch ? Number(minRatingMatch[1]) : undefined,
       isOpen: openMatch ? openMatch[1] === "true" : undefined,
       city: cityMatch?.[1],
       cuisine: cuisineMatch?.[1],
@@ -117,10 +119,10 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
         orderBy?: Array<Record<string, unknown>> | Record<string, unknown>;
       }) => {
         const f = parseDishWhere(args.where);
-        const orderByPriceFirst =
-          Array.isArray(args.orderBy) &&
-          args.orderBy[0] &&
-          args.orderBy[0].price === "asc";
+        const firstOrder = Array.isArray(args.orderBy) ? args.orderBy[0] : undefined;
+        const orderByPriceAsc = Boolean(firstOrder && firstOrder.price === "asc");
+        const orderByPriceDesc = Boolean(firstOrder && firstOrder.price === "desc");
+        const orderByPrepAsc = Boolean(firstOrder && firstOrder.prep_minutes === "asc");
         const matched = dataset.dishes
           .map((d) => hydrateDish(d.id)!)
           .filter((d) => {
@@ -145,6 +147,8 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
             )
               return false;
             if (f.maxPrice !== undefined && d.price > f.maxPrice) return false;
+            if (f.minRating !== undefined && d.rating < f.minRating)
+              return false;
             if (
               f.excludedAllergens.length > 0 &&
               d.allergens.some((a) => f.excludedAllergens.includes(a))
@@ -152,11 +156,12 @@ export function createOfficialCatalogPrisma(): AgentPrismaClient {
               return false;
             return true;
           })
-          .sort((a, b) =>
-            orderByPriceFirst
-              ? a.price - b.price || b.rating - a.rating
-              : b.rating - a.rating || a.price - b.price
-          );
+          .sort((a, b) => {
+            if (orderByPriceAsc) return a.price - b.price || b.rating - a.rating;
+            if (orderByPriceDesc) return b.price - a.price || b.rating - a.rating;
+            if (orderByPrepAsc) return a.prep_minutes - b.prep_minutes || b.rating - a.rating;
+            return b.rating - a.rating || a.price - b.price;
+          });
 
         return args.take ? matched.slice(0, args.take) : matched;
       },

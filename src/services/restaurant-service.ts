@@ -38,9 +38,68 @@ export interface RestaurantPrismaClient {
   };
 }
 
+const META_CACHE_TTL_MS = 60_000;
+const restaurantMetaCache = new WeakMap<
+  RestaurantPrismaClient,
+  { expiresAt: number; cities: string[]; cuisines: string[] }
+>();
+
+async function getRestaurantFilterMetadata(
+  prisma: RestaurantPrismaClient
+): Promise<{ cities: string[]; cuisines: string[] }> {
+  const now = Date.now();
+  const cached = restaurantMetaCache.get(prisma);
+  if (cached && cached.expiresAt > now) {
+    return { cities: cached.cities, cuisines: cached.cuisines };
+  }
+
+  const metaRows = await prisma.restaurant.findMany({
+    select: {
+      city: true,
+      cuisine: true,
+    },
+  });
+
+  const cities = Array.from(
+    new Set(
+      metaRows
+        .map((row) => row.city)
+        .filter((value): value is string => typeof value === "string")
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const cuisines = Array.from(
+    new Set(
+      metaRows
+        .map((row) => row.cuisine)
+        .filter((value): value is string => typeof value === "string")
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  restaurantMetaCache.set(prisma, {
+    expiresAt: now + META_CACHE_TTL_MS,
+    cities,
+    cuisines,
+  });
+
+  return { cities, cuisines };
+}
+
+function buildRestaurantOrderBy(
+  sortBy?: RestaurantsQuery["sortBy"]
+): Prisma.RestaurantOrderByWithRelationInput[] {
+  if (sortBy === "price_band") {
+    return [{ is_open: "desc" }, { price_band: "asc" }, { rating: "desc" }];
+  }
+  if (sortBy === "name") {
+    return [{ is_open: "desc" }, { name: "asc" }, { id: "asc" }];
+  }
+  return [{ is_open: "desc" }, { rating: "desc" }, { id: "asc" }];
+}
+
 /**
  * Lists restaurants with optional city, cuisine, open-status, price-band,
- * search filtering, and pagination.
+ * search filtering, sorting, and pagination.
  */
 export async function listRestaurants(
   prisma: RestaurantPrismaClient,
@@ -101,12 +160,12 @@ export async function listRestaurants(
 
   const skip = (query.page - 1) * query.limit;
 
-  const [records, total, metaRows] = await Promise.all([
+  const [records, total, metadata] = await Promise.all([
     prisma.restaurant.findMany({
       where,
       skip,
       take: query.limit,
-      orderBy: [{ is_open: "desc" }, { rating: "desc" }, { id: "asc" }],
+      orderBy: buildRestaurantOrderBy(query.sortBy),
       select: {
         id: true,
         name: true,
@@ -125,29 +184,10 @@ export async function listRestaurants(
       },
     }),
     prisma.restaurant.count({ where }),
-    prisma.restaurant.findMany({
-      select: {
-        city: true,
-        cuisine: true,
-      },
-    }),
+    getRestaurantFilterMetadata(prisma),
   ]);
 
-  const cities = Array.from(
-    new Set(
-      metaRows
-        .map((row) => row.city)
-        .filter((value): value is string => typeof value === "string")
-    )
-  ).sort((a, b) => a.localeCompare(b));
-
-  const cuisines = Array.from(
-    new Set(
-      metaRows
-        .map((row) => row.cuisine)
-        .filter((value): value is string => typeof value === "string")
-    )
-  ).sort((a, b) => a.localeCompare(b));
+  const { cities, cuisines } = metadata;
 
   const restaurants = (records as RestaurantListItemRecord[]).map((row) => ({
     id: row.id,

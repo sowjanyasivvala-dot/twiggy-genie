@@ -38,6 +38,7 @@ export const AgentChatRequestSchema = z
       .min(1, "Please enter a message for Twiggy Genie.")
       .max(1000, "Message must be 1,000 characters or fewer."),
     confirmOrder: z.boolean().optional(),
+    fallbackOnUnavailable: z.boolean().optional(),
     profile: RecommendProfileSchema.optional(),
   })
   .strict();

@@ -259,6 +259,25 @@ export async function addToCart(
     update: {},
   });
 
+  const populatedCart = await prisma.cart.findUnique({
+    where: { session_id: sessionId },
+    include: CART_INCLUDE,
+  });
+  const conflictingItem = populatedCart?.items.find((item) => {
+    const existingRestId =
+      item.dish.restaurant?.id ?? item.dish.restaurant_id;
+    return existingRestId !== dish.restaurant.id;
+  });
+  if (conflictingItem) {
+    const existingName =
+      conflictingItem.dish.restaurant?.name ?? "another restaurant";
+    throw new CommerceServiceError(
+      409,
+      "MULTIPLE_RESTAURANTS_NOT_ALLOWED",
+      `Your cart already contains items from ${existingName}. Clear your cart or complete checkout before ordering from ${dish.restaurant.name}.`
+    );
+  }
+
   const existingItem = await prisma.cartItem.findUnique({
     where: {
       cart_id_dish_id: {

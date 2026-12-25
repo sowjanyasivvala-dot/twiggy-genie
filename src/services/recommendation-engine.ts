@@ -659,11 +659,27 @@ export interface SearchCatalogDishesInput {
   vegType?: VegType;
   jainFriendly?: boolean;
   maxPrice?: number;
+  minRating?: number;
   excludeAllergens?: string[];
   city?: string;
   isOpenOnly?: boolean;
-  sortBy?: "rating" | "price";
+  sortBy?: "rating" | "price" | "price_asc" | "price_desc" | "prep_minutes";
   limit?: number;
+}
+
+function resolveCatalogDishOrderBy(
+  sortBy?: SearchCatalogDishesInput["sortBy"]
+): Prisma.DishOrderByWithRelationInput[] {
+  if (sortBy === "price" || sortBy === "price_asc") {
+    return [{ price: "asc" }, { rating: "desc" }];
+  }
+  if (sortBy === "price_desc") {
+    return [{ price: "desc" }, { rating: "desc" }];
+  }
+  if (sortBy === "prep_minutes") {
+    return [{ prep_minutes: "asc" }, { rating: "desc" }];
+  }
+  return [{ rating: "desc" }, { price: "asc" }];
 }
 
 /**
@@ -699,6 +715,9 @@ export async function searchCatalogDishes(
   if (input.maxPrice !== undefined) {
     andConditions.push({ price: { lte: input.maxPrice } });
   }
+  if (input.minRating !== undefined) {
+    andConditions.push({ rating: { gte: input.minRating } });
+  }
   if (input.excludeAllergens && input.excludeAllergens.length > 0) {
     andConditions.push({
       NOT: {
@@ -714,6 +733,11 @@ export async function searchCatalogDishes(
         { name: { contains: input.query, mode: "insensitive" } },
         {
           restaurant: {
+            name: { contains: input.query, mode: "insensitive" },
+          },
+        },
+        {
+          restaurant: {
             cuisine: { contains: input.query, mode: "insensitive" },
           },
         },
@@ -726,11 +750,8 @@ export async function searchCatalogDishes(
 
   const candidates = await prisma.dish.findMany({
     where,
-    take: 150,
-    orderBy:
-      input.sortBy === "price"
-        ? [{ price: "asc" }, { rating: "desc" }]
-        : [{ rating: "desc" }, { price: "asc" }],
+    take: input.limit ? Math.max(150, input.limit * 4) : 150,
+    orderBy: resolveCatalogDishOrderBy(input.sortBy),
     select: {
       id: true,
       restaurant_id: true,
@@ -764,4 +785,28 @@ export async function searchCatalogDishes(
     : candidates;
 
   return filtered.slice(0, input.limit ?? 10);
+}
+
+export async function searchDishesPaginated(
+  prisma: RecommendationPrismaClient,
+  input: SearchCatalogDishesInput & { page?: number; limit?: number }
+) {
+  const page = input.page ?? 1;
+  const limit = input.limit ?? 20;
+  const matched = await searchCatalogDishes(prisma, {
+    ...input,
+    limit: Math.max(200, page * limit + 20),
+  });
+  const total = matched.length;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+  const start = (page - 1) * limit;
+  return {
+    dishes: matched.slice(start, start + limit),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+    },
+  };
 }

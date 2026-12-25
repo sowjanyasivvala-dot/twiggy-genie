@@ -40,8 +40,8 @@ Retrieve restaurant profile details by ID along with its available menu.
 - **Parameters:** `restaurantId` (required, e.g. `"R001"`), `includeMenu?` (`boolean`, default `true`)
 
 #### 3. `search_dishes`
-Search dishes by name/query, cuisine, meal category, veg/egg/nonveg diet, Jain suitability, max price, and allergen exclusions.
-- **Parameters:** `query?`, `name?`, `cuisine?`, `category?` (`breakfast | lunch | dinner | snack | dessert`), `vegType?` (`veg | egg | nonveg`), `jainFriendly?`, `maxPrice?`, `excludeAllergens?`, `city?`, `isOpenOnly?` (default `true`), `limit?` (`1..20`, default `10`)
+Search dishes by name/query, cuisine, meal category, veg/egg/nonveg diet, Jain suitability, max price, minimum rating, sort order, and allergen exclusions.
+- **Parameters:** `query?`, `name?`, `cuisine?`, `category?` (`breakfast | lunch | dinner | snack | dessert`), `vegType?` (`veg | egg | nonveg`), `jainFriendly?`, `maxPrice?`, `minRating?` (`0..5`), `excludeAllergens?`, `city?`, `isOpenOnly?` (default `true`), `sortBy?` (`rating | price | price_asc | price_desc | prep_minutes`), `limit?` (`1..20`, default `10`)
 
 #### 4. `recommend_restaurants`
 Generate ranked restaurant recommendations with top matching dishes based on user preferences.

@@ -103,3 +103,98 @@ export function loadAndValidateOfficialDataset(
 
   return { restaurants, dishes, intents, errors };
 }
+
+export const EXPECTED_OFFICIAL_CITIES = [
+  "Bengaluru",
+  "Chennai",
+  "Delhi",
+  "Hyderabad",
+  "Mumbai",
+  "Pune",
+] as const;
+
+export interface DatasetComplianceReport {
+  compliant: boolean;
+  restaurantCount: number;
+  dishCount: number;
+  intentCount: number;
+  cities: string[];
+  minDishesPerRestaurant: number;
+  maxDishesPerRestaurant: number;
+  duplicateRestaurantIds: number;
+  duplicateDishIds: number;
+  orphanedDishes: number;
+  validationErrors: string[];
+}
+
+/**
+ * Verifies strict compliance against the official twiggy_genie_v1 dataset rules
+ * (120 restaurants, 3,000 dishes, 25 dishes per restaurant, 6 cities, 40 intents,
+ * zero duplicate IDs, and zero orphaned dishes).
+ */
+export function verifyOfficialDatasetCompliance(
+  dataDir = path.resolve(process.cwd(), "data")
+): DatasetComplianceReport {
+  const { restaurants, dishes, intents, errors } =
+    loadAndValidateOfficialDataset(dataDir);
+
+  const dishesPerRestaurant = new Map<string, number>();
+  for (const r of restaurants) {
+    dishesPerRestaurant.set(r.id, 0);
+  }
+
+  let orphanedDishes = 0;
+  for (const d of dishes) {
+    if (!dishesPerRestaurant.has(d.restaurant_id)) {
+      orphanedDishes += 1;
+      continue;
+    }
+    dishesPerRestaurant.set(
+      d.restaurant_id,
+      (dishesPerRestaurant.get(d.restaurant_id) ?? 0) + 1
+    );
+  }
+
+  const counts = Array.from(dishesPerRestaurant.values());
+  const minDishesPerRestaurant = counts.length > 0 ? Math.min(...counts) : 0;
+  const maxDishesPerRestaurant = counts.length > 0 ? Math.max(...counts) : 0;
+
+  const cities = Array.from(new Set(restaurants.map((r) => r.city))).sort(
+    (a, b) => a.localeCompare(b)
+  );
+
+  const duplicateRestaurantIds = errors.filter((e) =>
+    e.startsWith("Duplicate restaurant id:")
+  ).length;
+  const duplicateDishIds = errors.filter((e) =>
+    e.startsWith("Duplicate dish id:")
+  ).length;
+
+  const hasAllSixCities =
+    cities.length === EXPECTED_OFFICIAL_CITIES.length &&
+    EXPECTED_OFFICIAL_CITIES.every((c) => cities.includes(c));
+
+  const compliant =
+    errors.length === 0 &&
+    restaurants.length === 120 &&
+    dishes.length === 3000 &&
+    intents.length === 40 &&
+    minDishesPerRestaurant === 25 &&
+    maxDishesPerRestaurant === 25 &&
+    orphanedDishes === 0 &&
+    hasAllSixCities;
+
+  return {
+    compliant,
+    restaurantCount: restaurants.length,
+    dishCount: dishes.length,
+    intentCount: intents.length,
+    cities,
+    minDishesPerRestaurant,
+    maxDishesPerRestaurant,
+    duplicateRestaurantIds,
+    duplicateDishIds,
+    orphanedDishes,
+    validationErrors: errors,
+  };
+}

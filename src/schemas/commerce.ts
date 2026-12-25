@@ -35,8 +35,57 @@ export const RestaurantsQuerySchema = z.object({
   priceBand: z.coerce.number().int().min(1).max(4).optional(),
   maxPriceBand: z.coerce.number().int().min(1).max(4).optional(),
   minRating: z.coerce.number().min(0).max(5).optional(),
+  sortBy: z.enum(["rating", "price_band", "name"]).optional(),
   page: z.coerce.number().int().min(1).max(50).optional().default(1),
   limit: z.coerce.number().int().min(1).max(120).optional().default(20),
+});
+
+export const DishesSearchQuerySchema = z.object({
+  query: z.string().trim().min(1).max(120).optional(),
+  city: z.string().trim().min(1).max(60).optional(),
+  cuisine: z.string().trim().min(1).max(60).optional(),
+  vegType: z.enum(["veg", "egg", "nonveg"]).optional(),
+  jainFriendly: z.enum(["true", "false"]).optional(),
+  maxBudget: z.coerce.number().int().positive().max(100000).optional(),
+  minRating: z.coerce.number().min(0).max(5).optional(),
+  excludeAllergens: z.string().trim().max(200).optional(),
+  isOpenOnly: z.enum(["true", "false"]).optional().default("true"),
+  category: z
+    .enum(["breakfast", "lunch", "dinner", "snack", "dessert"])
+    .optional(),
+  sortBy: z
+    .enum(["rating", "price_asc", "price_desc", "prep_minutes"])
+    .optional()
+    .default("rating"),
+  page: z.coerce.number().int().min(1).max(100).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+});
+
+export const OrdersQuerySchema = z.object({
+  sessionId: SessionIdSchema,
+  status: z
+    .enum([
+      "confirmed",
+      "preparing",
+      "out_for_delivery",
+      "delivered",
+      "cancelled",
+    ])
+    .optional(),
+  page: z.coerce.number().int().min(1).max(50).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+});
+
+export const UpdateOrderStatusSchema = z.object({
+  sessionId: SessionIdSchema.optional(),
+  status: z.enum([
+    "confirmed",
+    "preparing",
+    "out_for_delivery",
+    "delivered",
+    "cancelled",
+  ]),
+  note: z.string().trim().min(1).max(240).optional(),
 });
 
 export const MenuQuerySchema = z.object({
@@ -117,7 +166,10 @@ export const CreateOrderSchema = z.object({
 });
 
 export type RestaurantsQuery = z.infer<typeof RestaurantsQuerySchema>;
+export type DishesSearchQuery = z.infer<typeof DishesSearchQuerySchema>;
 export type MenuQuery = z.infer<typeof MenuQuerySchema>;
+export type OrdersQuery = z.infer<typeof OrdersQuerySchema>;
+export type UpdateOrderStatusInput = z.infer<typeof UpdateOrderStatusSchema>;
 export type AddToCartInput = z.infer<typeof AddToCartSchema>;
 export type UpdateCartInput = z.infer<typeof UpdateCartSchema>;
 export type DeleteCartInput = z.infer<typeof DeleteCartSchema>;

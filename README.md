@@ -51,6 +51,7 @@ Under active development for the India AI Open competition.
 - Run browser end-to-end Playwright tests: `npm run test:e2e` (after `npm run build`)
 - Run the conversational & official dataset evaluations: `npm run eval` and `npm run eval:official` (see [docs/evaluation.md](docs/evaluation.md))
 - Start the standalone stdio MCP server: `npm run mcp:start` or connect external AI apps to `/api/mcp` (see [docs/mcp.md](docs/mcp.md))
+- Review backend architecture, ERD, APIs, and official dataset compliance: [docs/architecture.md](docs/architecture.md)
 - Review conversational safety & guardrail rules: [docs/guardrails.md](docs/guardrails.md)
 - Explore frontend routes, persistent history UI, and components: [docs/frontend.md](docs/frontend.md)
 - Prepare production deployment on Vercel + Supabase: [docs/deployment.md](docs/deployment.md)

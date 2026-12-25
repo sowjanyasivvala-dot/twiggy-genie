@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getGeminiConfiguration } from "@/agents/gemini-client";
+import { verifyOfficialDatasetCompliance } from "@/lib/dataset";
+import { logError } from "@/lib/logger";
 import { getPrismaClient } from "@/lib/prisma";
 
 export interface HealthPrismaClient {
@@ -11,6 +13,7 @@ export async function handleHealthCheck(
   prismaClient?: HealthPrismaClient
 ): Promise<NextResponse> {
   const gemini = getGeminiConfiguration();
+  const startedAt = performance.now();
 
   try {
     const prisma =
@@ -19,11 +22,18 @@ export async function handleHealthCheck(
       prisma.restaurant.count(),
       prisma.dish.count(),
     ]);
+    const dbLatencyMs = Number((performance.now() - startedAt).toFixed(2));
+    const datasetOk = restaurants === 120 && dishes === 3000;
+    const compliance = !prismaClient
+      ? verifyOfficialDatasetCompliance()
+      : null;
 
     return NextResponse.json(
       {
         status: "ok",
         database: "connected",
+        dbLatencyMs,
+        datasetCompliant: compliance ? compliance.compliant && datasetOk : datasetOk,
         catalog: { restaurants, dishes },
         gemini: {
           configured: gemini.configured,
@@ -33,11 +43,7 @@ export async function handleHealthCheck(
       { status: 200 }
     );
   } catch (error) {
-    const safeMessage =
-      error instanceof Error
-        ? error.message.replace(/:\/\/[^@]+@/g, "://***@")
-        : "Unknown database error";
-    console.error("Healthcheck DB error:", safeMessage);
+    logError("healthcheck_db_failed", error);
 
     return NextResponse.json(
       {

@@ -1,5 +1,5 @@
 import type { Content } from "@google/genai";
-import type { AgentPrismaClient } from "@/agents/agent-tools";
+import { executeAgentTool, type AgentPrismaClient } from "@/agents/agent-tools";
 import {
   deriveConversationTitle,
   getAgentMemoryStore,
@@ -24,11 +24,13 @@ import {
   detectAmbiguousFoodRequest,
   verifyAgentResponseGrounding,
 } from "@/guardrails";
+import { logError, logWarn } from "@/lib/logger";
 import {
   createTwiggyMcpClient,
   type TwiggyMcpToolClient,
 } from "@/mcp/client";
 import type { AgentChatRequest } from "@/schemas/agent";
+import { parseNaturalLanguageRequest } from "@/services/intent-parser";
 import type { AgentActionResult, AgentChatResponse } from "@/types/agent";
 import type { RecommendationItem } from "@/types/recommendation";
 
@@ -110,6 +112,144 @@ function buildConversationContents(
   });
 
   return contents;
+}
+
+/**
+ * Executes a deterministic, database-grounded turn when Gemini is unavailable
+ * or unconfigured, using the exact same verified backend services & guardrails.
+ */
+export async function executeDeterministicFallbackTurn(
+  request: AgentChatRequest,
+  session: AgentSessionState,
+  prisma: AgentPrismaClient
+) {
+  const lower = request.message.toLowerCase();
+  const restIdMatch = request.message.match(/\b(R\d{3,})\b/i);
+  const orderIdMatch = request.message.match(/\b(ORD-[\w-]+)\b/i);
+  const toolCtx = {
+    prisma,
+    session,
+    userMessage: request.message,
+    confirmOrderFlag: request.confirmOrder,
+    isDirectMcpCall: false,
+    userProfile: request.profile,
+  };
+
+  let outcome;
+  if (
+    /\b(cart|basket|bag|total)\b/i.test(lower) &&
+    /\b(clear|empty|remove\s+all)\b/i.test(lower)
+  ) {
+    outcome = await executeAgentTool("remove_from_cart", { removeAll: true }, toolCtx);
+  } else if (
+    /\b(show|view|check|what'?s\s+in|what\s+is)\b.*\b(cart|basket|bag|total)\b|\bmy cart\b|\bmy total\b/i.test(
+      lower
+    )
+  ) {
+    outcome = await executeAgentTool("get_cart", {}, toolCtx);
+  } else if (
+    /\b(order\s+status|status\s+of\s+my\s+order|track)\b/i.test(lower) ||
+    orderIdMatch
+  ) {
+    outcome = await executeAgentTool(
+      "get_order_status",
+      orderIdMatch ? { orderId: orderIdMatch[1] } : {},
+      toolCtx
+    );
+  } else if (/\b(place|confirm|checkout)\b.*\b(order)\b/i.test(lower)) {
+    outcome = await executeAgentTool(
+      "place_order",
+      {
+        confirmed:
+          request.confirmOrder === true || /\byes\b|\bconfirm\b/i.test(lower),
+      },
+      toolCtx
+    );
+  } else if (restIdMatch && /\b(menu|dishes|show)\b/i.test(lower)) {
+    outcome = await executeAgentTool(
+      "get_restaurant_menu",
+      { restaurantId: restIdMatch[1].toUpperCase() },
+      toolCtx
+    );
+  } else if (
+    /\b(restaurants|places|kitchens)\b/i.test(lower) &&
+    !/\bdishes\b|\bmenu\b/i.test(lower)
+  ) {
+    const parsed = parseNaturalLanguageRequest(request.message, request.profile);
+    outcome = await executeAgentTool(
+      "search_restaurants",
+      {
+        ...(parsed.extractedPreferences.city
+          ? { city: parsed.extractedPreferences.city }
+          : {}),
+        ...(parsed.extractedPreferences.cuisines[0]
+          ? { cuisine: parsed.extractedPreferences.cuisines[0] }
+          : {}),
+        isOpen: true,
+        limit: 8,
+      },
+      toolCtx
+    );
+  } else {
+    outcome = await executeAgentTool(
+      "recommend_dishes",
+      {
+        query: request.message,
+        limit: 6,
+        ...(request.profile ? { profile: request.profile } : {}),
+      },
+      toolCtx
+    );
+  }
+
+  let assistantText = outcome.actionResult.message ?? "";
+  if (
+    outcome.toolName === "recommend_dishes" &&
+    outcome.recommendations &&
+    outcome.recommendations.length > 0
+  ) {
+    const topLines = outcome.recommendations
+      .slice(0, 3)
+      .map(
+        (r) =>
+          `${r.dish.name} at ${r.restaurant.name} (${r.restaurant.city}, ₹${r.dish.price}, ${r.dish.rating.toFixed(1)}★)`
+      )
+      .join("; ");
+    assistantText = `Showing database-verified matches (offline AI fallback): ${topLines}.`;
+  } else if (
+    outcome.toolName === "search_restaurants" &&
+    outcome.actionResult.restaurants &&
+    outcome.actionResult.restaurants.length > 0
+  ) {
+    const topRests = outcome.actionResult.restaurants
+      .slice(0, 4)
+      .map((r) => `${r.name} (${r.cuisine}, ${r.city}, ${r.rating.toFixed(1)}★)`)
+      .join("; ");
+    assistantText = `Found matching restaurants (offline AI fallback): ${topRests}.`;
+  } else if (outcome.toolName === "get_cart" && outcome.actionResult.cart) {
+    const c = outcome.actionResult.cart;
+    assistantText =
+      c.items.length === 0
+        ? "Your cart is currently empty."
+        : `Your cart has ${c.itemCount} item(s) totaling ₹${c.total}.`;
+  }
+
+  const grounded = verifyAgentResponseGrounding({
+    assistantText: assistantText || "Here are the verified database results.",
+    requestedAction: outcome.toolName,
+    actionResult: outcome.actionResult,
+    recommendations: outcome.recommendations ?? [],
+    requiresConfirmation: outcome.requiresConfirmation,
+  });
+
+  return {
+    assistantMessage: grounded,
+    detectedIntent: `${outcome.detectedIntent}_fallback`,
+    recommendations: outcome.recommendations ?? [],
+    requestedAction: outcome.toolName,
+    actionResult: outcome.actionResult,
+    requiresConfirmation: outcome.requiresConfirmation,
+  };
 }
 
 /**
@@ -308,7 +448,35 @@ export async function runTwiggyAgentTurn(
     }
   }
 
-  const gemini = deps.geminiClient ?? createGeminiClient();
+  const gemini = (() => {
+    try {
+      return deps.geminiClient ?? createGeminiClient();
+    } catch (err) {
+      if (request.fallbackOnUnavailable && err instanceof GeminiConfigError) {
+        logWarn("gemini_unconfigured_using_fallback", {
+          sessionId: request.sessionId,
+        });
+        return null;
+      }
+      throw err;
+    }
+  })();
+
+  if (!gemini) {
+    const fallback = await executeDeterministicFallbackTurn(
+      request,
+      session,
+      deps.prisma
+    );
+    await saveConversationTurn(fallback);
+    return {
+      sessionId: request.sessionId,
+      conversationId: session.conversationId,
+      ...fallback,
+      error: null,
+    };
+  }
+
   const mcpClient =
     deps.mcpClient ??
     (await createTwiggyMcpClient({
@@ -346,15 +514,47 @@ export async function runTwiggyAgentTurn(
         });
       } catch (error) {
         if (error instanceof GeminiConfigError) {
+          if (request.fallbackOnUnavailable) {
+            const fallback = await executeDeterministicFallbackTurn(
+              request,
+              session,
+              deps.prisma
+            );
+            await saveConversationTurn(fallback);
+            return {
+              sessionId: request.sessionId,
+              conversationId: session.conversationId,
+              ...fallback,
+              error: null,
+            };
+          }
           throw error;
         }
+
         const safeError =
           error instanceof Error
             ? redactSensitiveOutput(
                 error.message.replace(/:\/\/[^@]+@/g, "://***@")
               )
             : "Unknown Gemini error";
-        console.error("Gemini API error:", safeError);
+        logError("gemini_api_failure", safeError, {
+          sessionId: request.sessionId,
+        });
+
+        if (request.fallbackOnUnavailable) {
+          const fallback = await executeDeterministicFallbackTurn(
+            request,
+            session,
+            deps.prisma
+          );
+          await saveConversationTurn(fallback);
+          return {
+            sessionId: request.sessionId,
+            conversationId: session.conversationId,
+            ...fallback,
+            error: null,
+          };
+        }
 
         if (error instanceof GeminiTimeoutError) {
           throw new AgentUpstreamError(
