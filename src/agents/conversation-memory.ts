@@ -46,6 +46,7 @@ export interface PersistedMessageMetadata {
 export interface ConversationPrismaRow {
   id: string;
   session_id: string;
+  user_id?: string | null;
   title: string;
   diet_preference: string | null;
   budget_preference: number | null;
@@ -92,6 +93,7 @@ export interface ConversationPrismaClient {
     create: (args: {
       data: {
         session_id: string;
+        user_id?: string | null;
         title: string;
         diet_preference?: string | null;
         budget_preference?: number | null;
@@ -312,11 +314,13 @@ export class PersistentConversationRepository {
       dietPreference?: string | null;
       budgetPreference?: number | null;
       allergenPreferences?: string[];
+      userId?: string | null;
     }
   ): Promise<ConversationSummaryView> {
     const row = await this.prisma.conversation.create({
       data: {
         session_id: sessionId,
+        ...(options?.userId ? { user_id: options.userId } : {}),
         title: options?.title?.trim() || "New Conversation",
         diet_preference: options?.dietPreference ?? null,
         budget_preference: options?.budgetPreference ?? null,
@@ -357,7 +361,8 @@ export class PersistentConversationRepository {
 
   async loadOrCreateSessionState(
     sessionId: string,
-    conversationId?: string
+    conversationId?: string,
+    userId?: string | null
   ): Promise<AgentSessionState> {
     if (conversationId) {
       const target = await this.prisma.conversation.findFirst({
@@ -381,6 +386,7 @@ export class PersistentConversationRepository {
     const created = await this.prisma.conversation.create({
       data: {
         session_id: sessionId,
+        ...(userId ? { user_id: userId } : {}),
         title: "New Conversation",
       },
     });

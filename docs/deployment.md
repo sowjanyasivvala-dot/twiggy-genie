@@ -20,9 +20,21 @@ Configure these in **Vercel Project Settings -> Environment Variables** (never c
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-3.5-flash-lite`. |
 | `GEMINI_TIMEOUT_MS` | Optional | Request timeout in ms (defaults to `25000`). |
 | `GEMINI_MAX_RETRIES` | Optional | Bounded transient retry attempts (defaults to `2`, max `4`). |
-| `NEXT_PUBLIC_SUPABASE_URL` | Optional | Supabase project URL if using Supabase client SDK. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional | Supabase anon key. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-side Supabase service role key. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes (for Auth) | Supabase project URL (`https://<project-ref>.supabase.co`). |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes (for Auth) | Supabase publishable anon key used for browser & SSR cookie Auth sessions. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-side Supabase service role key (never expose to browser). |
+
+### Supabase Auth Dashboard Configuration
+
+In **Supabase Dashboard -> Authentication -> URL Configuration**:
+- **Site URL:** Your production URL (e.g. `https://<app>.vercel.app`, or `http://localhost:3000` locally)
+- **Additional Redirect URLs:**
+  - `http://localhost:3000/auth/callback`
+  - `http://localhost:3000/reset-password`
+  - `https://<app>.vercel.app/auth/callback`
+  - `https://<app>.vercel.app/reset-password`
+  - `https://*-<scope>.vercel.app/auth/callback` (if using Vercel previews)
+- **Email Auth Provider:** Keep **Confirm email** enabled for verification on `/signup`, and configure SMTP if sending beyond Supabase's built-in rate limit.
 
 ## 3. PostgreSQL & Prisma Production Setup
 

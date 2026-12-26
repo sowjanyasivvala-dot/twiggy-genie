@@ -113,6 +113,7 @@ export interface OrderStatusHistoryEntry {
 export interface OrderView {
   id: string;
   sessionId: string;
+  userId?: string | null;
   idempotencyKey: string | null;
   status: OrderStatus;
   customerName: string | null;

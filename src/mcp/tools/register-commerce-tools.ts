@@ -24,6 +24,7 @@ import type { RecommendRequest } from "@/schemas/recommendation";
 
 export interface McpTurnContext {
   userMessage: string;
+  userId?: string | null;
   confirmOrderFlag?: boolean;
   isDirectMcpCall: boolean;
   userProfile?: RecommendRequest["profile"];
@@ -153,6 +154,7 @@ export function registerTwiggyCommerceTools(
             prisma: options.prisma,
             session,
             userMessage: turnContext.userMessage,
+            userId: turnContext.userId,
             confirmOrderFlag: turnContext.confirmOrderFlag,
             isDirectMcpCall: turnContext.isDirectMcpCall,
             userProfile: turnContext.userProfile,

@@ -67,13 +67,34 @@ model Dish {
   @@map("dishes")
 }
 
+model UserProfile {
+  id                   String         @id
+  email                String         @unique
+  full_name            String
+  phone                String?
+  default_city         String?
+  default_address      String?
+  diet_preference      String?
+  allergen_preferences String[]       @default([])
+  created_at           DateTime       @default(now())
+  updated_at           DateTime       @updatedAt
+  carts                Cart[]
+  orders               Order[]
+  conversations        Conversation[]
+
+  @@map("user_profiles")
+}
+
 model Cart {
-  id         String     @id @default(cuid())
-  session_id String     @unique
-  created_at DateTime   @default(now())
-  updated_at DateTime   @updatedAt
+  id         String       @id @default(cuid())
+  session_id String       @unique
+  user_id    String?
+  created_at DateTime     @default(now())
+  updated_at DateTime     @updatedAt
+  user       UserProfile? @relation(fields: [user_id], references: [id], onDelete: SetNull)
   items      CartItem[]
 
+  @@index([user_id])
   @@map("carts")
 }
 
@@ -96,6 +117,7 @@ model CartItem {
 model Order {
   id                    String               @id
   session_id            String
+  user_id               String?
   idempotency_key       String?              @unique
   status                OrderStatus          @default(confirmed)
   customer_name         String?
@@ -109,11 +131,13 @@ model Order {
   estimated_eta_minutes Int
   created_at            DateTime             @default(now())
   updated_at            DateTime             @updatedAt
+  user                  UserProfile?         @relation(fields: [user_id], references: [id], onDelete: SetNull)
   items                 OrderItem[]
   status_history        OrderStatusHistory[]
 
   @@index([session_id])
   @@index([session_id, created_at])
+  @@index([user_id, created_at])
   @@index([status])
   @@map("orders")
 }
@@ -153,6 +177,7 @@ model OrderItem {
 model Conversation {
   id                         String                @id @default(cuid())
   session_id                 String
+  user_id                    String?
   title                      String                @default("New Conversation")
   diet_preference            String?
   budget_preference          Int?
@@ -165,9 +190,11 @@ model Conversation {
   pending_order_confirmation Boolean               @default(false)
   created_at                 DateTime              @default(now())
   updated_at                 DateTime              @updatedAt
+  user                       UserProfile?          @relation(fields: [user_id], references: [id], onDelete: SetNull)
   messages                   ConversationMessage[]
 
   @@index([session_id, updated_at])
+  @@index([user_id, updated_at])
   @@map("conversations")
 }
 

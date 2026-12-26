@@ -57,6 +57,7 @@ export class AgentUpstreamError extends Error {
 
 export interface RunAgentDependencies {
   prisma: AgentPrismaClient;
+  userId?: string | null;
   geminiClient?: GeminiModelClient;
   memoryStore?: ConversationMemoryStore;
   mcpClient?: TwiggyMcpToolClient;
@@ -297,7 +298,8 @@ export async function runTwiggyAgentTurn(
   const session = persistentRepo
     ? await persistentRepo.loadOrCreateSessionState(
         request.sessionId,
-        request.conversationId
+        request.conversationId,
+        deps.userId
       )
     : memoryStore.getOrCreate(request.sessionId);
 
@@ -425,6 +427,7 @@ export async function runTwiggyAgentTurn(
         memoryStore,
         getTurnContext: () => ({
           userMessage: request.message,
+          userId: deps.userId,
           confirmOrderFlag: true,
           isDirectMcpCall: false,
           userProfile: request.profile,
@@ -519,6 +522,7 @@ export async function runTwiggyAgentTurn(
       memoryStore,
       getTurnContext: () => ({
         userMessage: request.message,
+        userId: deps.userId,
         confirmOrderFlag: request.confirmOrder,
         isDirectMcpCall: false,
         userProfile: request.profile,

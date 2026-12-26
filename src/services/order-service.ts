@@ -51,6 +51,7 @@ export interface OrderStatusHistoryRow {
 export interface OrderRecord {
   id: string;
   session_id: string;
+  user_id?: string | null;
   idempotency_key: string | null;
   status: OrderStatus;
   customer_name: string | null;
@@ -89,6 +90,7 @@ export interface OrderTransactionClient {
       data: {
         id: string;
         session_id: string;
+        user_id?: string | null;
         idempotency_key: string | null;
         status: OrderStatus;
         customer_name: string | null;
@@ -213,7 +215,8 @@ export interface OrderPrismaClient {
     }) => Promise<OrderRecord>;
   };
   $transaction: <T>(
-    fn: (tx: OrderTransactionClient) => Promise<T>
+    fn: (tx: OrderTransactionClient) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number }
   ) => Promise<T>;
 }
 
@@ -302,6 +305,7 @@ export function formatOrder(record: OrderRecord): OrderView {
   return {
     id: record.id,
     sessionId: record.session_id,
+    ...(record.user_id !== undefined ? { userId: record.user_id } : {}),
     idempotencyKey: record.idempotency_key,
     status: record.status,
     customerName: record.customer_name,
@@ -345,12 +349,14 @@ function isUniqueConstraintError(error: unknown): boolean {
 export async function createOrder(
   prisma: OrderPrismaClient,
   sessionId: string,
-  input: Omit<CreateOrderInput, "sessionId">
+  input: Omit<CreateOrderInput, "sessionId">,
+  userId?: string | null
 ): Promise<OrderView> {
   const idempotencyKey = input.idempotencyKey ?? null;
 
   try {
-    const created = await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(
+      async (tx) => {
       if (idempotencyKey) {
         const existing = await tx.order.findUnique({
           where: { idempotency_key: idempotencyKey },
@@ -452,6 +458,7 @@ export async function createOrder(
         data: {
           id: generateOrderId(),
           session_id: sessionId,
+          ...(userId ? { user_id: userId } : {}),
           idempotency_key: idempotencyKey,
           status: "confirmed",
           customer_name: input.customerName ?? null,
@@ -480,7 +487,9 @@ export async function createOrder(
           status_history: { orderBy: { changed_at: "asc" } },
         },
       });
-    });
+      },
+      { maxWait: 10000, timeout: 15000 }
+    );
 
     return formatOrder(created);
   } catch (error) {

@@ -27,6 +27,7 @@ export interface CartItemRecord {
 export interface CartRecord {
   id: string;
   session_id: string;
+  user_id?: string | null;
   items: CartItemRecord[];
 }
 
@@ -73,8 +74,8 @@ export interface CartPrismaClient {
     }) => Promise<CartRecord | null>;
     upsert: (args: {
       where: { session_id: string };
-      create: { session_id: string };
-      update: Record<string, never>;
+      create: { session_id: string; user_id?: string | null };
+      update: { user_id?: string | null };
     }) => Promise<{ id: string; session_id: string }>;
   };
   cartItem: {
@@ -220,7 +221,8 @@ export async function getCart(
 export async function addToCart(
   prisma: CartPrismaClient,
   sessionId: string,
-  input: Omit<AddToCartInput, "sessionId">
+  input: Omit<AddToCartInput, "sessionId">,
+  userId?: string | null
 ): Promise<CartSummary> {
   const dish = await prisma.dish.findUnique({
     where: { id: input.dishId },
@@ -255,8 +257,10 @@ export async function addToCart(
 
   const cart = await prisma.cart.upsert({
     where: { session_id: sessionId },
-    create: { session_id: sessionId },
-    update: {},
+    create: userId
+      ? { session_id: sessionId, user_id: userId }
+      : { session_id: sessionId },
+    update: userId ? { user_id: userId } : {},
   });
 
   const populatedCart = await prisma.cart.findUnique({
