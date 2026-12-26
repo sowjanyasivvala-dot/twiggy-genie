@@ -2,6 +2,7 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { normalizeSupabaseProjectUrl } from "@/lib/supabase/config";
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -10,14 +11,12 @@ let cachedClient: SupabaseClient | null = null;
  * variables are configured, or null when running without Supabase Auth keys.
  */
 export function getSupabaseBrowserClient(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const url = normalizeSupabaseProjectUrl(
+    process.env.NEXT_PUBLIC_SUPABASE_URL
+  );
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
-  const validUrl =
-    Boolean(url) &&
-    (url!.startsWith("https://") || url!.startsWith("http://"));
-
-  if (!validUrl || !url || !anonKey) {
+  if (!url || !anonKey) {
     return null;
   }
 

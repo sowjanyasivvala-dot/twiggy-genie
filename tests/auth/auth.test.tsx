@@ -21,6 +21,7 @@ import { DEFAULT_GEMINI_MODEL, type GeminiModelClient } from "@/agents/gemini-cl
 import { CartProvider } from "@/components/commerce/CartProvider";
 import { Navbar } from "@/components/layout/Navbar";
 import { formatUserSessionId } from "@/lib/auth/session-guard";
+import { normalizeSupabaseProjectUrl } from "@/lib/supabase/config";
 import type { AuthenticatedUser } from "@/lib/supabase/server";
 import {
   ClaimGuestSchema,
@@ -548,6 +549,11 @@ describe("Phase 15: Auth validation schemas & server session isolation", () => {
     expect(
       ClaimGuestSchema.safeParse({ guestSessionId: "usr_blocked" }).success
     ).toBe(false);
+
+    expect(
+      normalizeSupabaseProjectUrl("https://example.supabase.co/rest/v1/")
+    ).toBe("https://example.supabase.co");
+    expect(normalizeSupabaseProjectUrl("invalid_not_a_url")).toBeNull();
   });
 
   it("supports profile GET/PATCH, rejects unauthenticated profile calls, and claims guest cart/orders/chats on login", async () => {
