@@ -21,6 +21,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
 import { useCart } from "@/components/commerce/CartProvider";
 import {
   FoodPhoto,
@@ -97,6 +98,7 @@ function mapDetailToMessages(
 }
 
 export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
+  const { user, loadingAuth } = useOptionalAuth();
   const {
     sessionId,
     addToCart,
@@ -916,16 +918,24 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                   {/* Restaurant Recommendation Cards */}
                   {restaurants.length > 0 && (
                     <div className="grid gap-3 text-left sm:grid-cols-2">
-                      {restaurants.slice(0, 4).map((restaurant) => (
-                        <Link
-                          key={restaurant.id}
-                          href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
-                          className={`group flex items-center gap-3 p-3 ${uiClasses.cardInteractive}`}
-                        >
-                          <FoodPhoto
-                            cuisine={restaurant.cuisine}
-                            className="h-16 w-16 shrink-0 rounded-xl"
-                          />
+                      {restaurants.slice(0, 4).map((restaurant) => {
+                        const restHref = `/restaurants/${encodeURIComponent(restaurant.id)}`;
+                        const targetHref =
+                          !loadingAuth && !user
+                            ? `/login?next=${encodeURIComponent(restHref)}`
+                            : restHref;
+                        return (
+                          <Link
+                            key={restaurant.id}
+                            href={targetHref}
+                            className={`group flex items-center gap-3 p-3 ${uiClasses.cardInteractive}`}
+                          >
+                            <FoodPhoto
+                              restaurantId={restaurant.id}
+                              cuisine={restaurant.cuisine}
+                              city={restaurant.city}
+                              className="h-16 w-16 shrink-0 rounded-xl"
+                            />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#ea4c16]">
@@ -943,7 +953,8 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                             </p>
                           </div>
                         </Link>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
@@ -953,6 +964,11 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                       {resp.recommendations.slice(0, 6).map((item) => {
                         const qty = getDishQuantity(item.dish.id);
                         const isBusy = mutatingDishId === item.dish.id;
+                        const restHref = `/restaurants/${encodeURIComponent(item.restaurant.id)}`;
+                        const targetHref =
+                          !loadingAuth && !user
+                            ? `/login?next=${encodeURIComponent(restHref)}`
+                            : restHref;
 
                         return (
                           <article
@@ -961,8 +977,10 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                           >
                             <div className="flex items-start gap-3">
                               <FoodPhoto
+                                dishId={item.dish.id}
                                 dishName={item.dish.name}
                                 cuisine={item.restaurant.cuisine}
+                                city={item.restaurant.city}
                                 className="h-16 w-16 shrink-0 rounded-xl"
                               />
                               <div className="min-w-0 flex-1">
@@ -975,7 +993,7 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                                       #{item.rank} {item.dish.name}
                                     </h3>
                                     <Link
-                                      href={`/restaurants/${encodeURIComponent(item.restaurant.id)}`}
+                                      href={targetHref}
                                       className="block truncate text-[11px] font-medium text-[#7a6d66] hover:text-[#ea4c16] dark:text-[#9e9189]"
                                     >
                                       {item.restaurant.name}
@@ -1011,9 +1029,17 @@ export function AgentChat({ initialQuery = "" }: { initialQuery?: string }) {
                                 quantity={qty}
                                 busy={isBusy}
                                 disabledAdd={!item.restaurant.is_open}
-                                onAdd={() => void addToCart(item.dish.id, 1)}
+                                onAdd={() =>
+                                  void addToCart(item.dish.id, 1, {
+                                    dishName: item.dish.name,
+                                  })
+                                }
                                 onChangeQuantity={(n) =>
-                                  void updateQuantity(item.dish.id, n)
+                                  void updateQuantity(
+                                    item.dish.id,
+                                    n,
+                                    item.dish.name
+                                  )
                                 }
                               />
                             </div>

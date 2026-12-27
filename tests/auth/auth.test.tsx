@@ -31,10 +31,11 @@ import {
   SignUpSchema,
   UpdateProfileSchema,
 } from "@/schemas/auth";
+import { addToCart } from "@/services/cart-service";
 import {
-  handleAddToCart,
   handleGetCart,
   handleGetOrder,
+  handleGetRestaurantMenu,
   handleListOrders,
 } from "@/services/commerce-handlers";
 import {
@@ -597,19 +598,11 @@ describe("Phase 15: Auth validation schemas & server session isolation", () => {
     expect(patchBody.profile.defaultCity).toBe("Bengaluru");
     expect(patchBody.profile.allergenPreferences).toEqual(["dairy", "peanut"]);
 
-    // Seed guest cart, order, and conversation before login claim
-    await handleAddToCart(
-      new Request("http://localhost/api/cart", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dishId: "D0001",
-          quantity: 2,
-          sessionId: "web_guest_claim",
-        }),
-      }),
-      prisma as never
-    );
+    // Seed historical guest cart, order, and conversation before login claim
+    await addToCart(prisma as never, "web_guest_claim", {
+      dishId: "D0001",
+      quantity: 2,
+    });
     orders.set("ORD-GUEST-1", {
       id: "ORD-GUEST-1",
       session_id: "web_guest_claim",
@@ -715,7 +708,15 @@ describe("Phase 15: Auth validation schemas & server session isolation", () => {
     );
     expect(createConvRes.status).toBe(201);
 
-    // Unauthenticated request to User A's cart -> 401
+    // Unauthenticated request to User A's cart & restaurant menu -> 401
+    const unauthMenu = await handleGetRestaurantMenu(
+      new Request("http://localhost/api/restaurants/R001/menu"),
+      "R001",
+      prisma as never,
+      async () => null
+    );
+    expect(unauthMenu.status).toBe(401);
+
     const unauthCart = await handleGetCart(
       new Request(
         `http://localhost/api/cart?sessionId=${encodeURIComponent(userASession)}`

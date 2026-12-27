@@ -92,7 +92,14 @@ function LoginPageInner() {
       footer={
         <>
           New to Twiggy Genie?{" "}
-          <Link href="/signup" className="font-bold text-[#ea4c16] hover:underline">
+          <Link
+            href={
+              nextPath && nextPath !== "/profile"
+                ? `/signup?next=${encodeURIComponent(nextPath)}`
+                : "/signup"
+            }
+            className="font-bold text-[#ea4c16] hover:underline"
+          >
             Create an account
           </Link>
         </>

@@ -234,6 +234,13 @@ describe("Phase 14 Backend & Database v2", () => {
         }),
     };
 
+    const authHistUser = async () => ({
+      id: "user_hist_1",
+      email: "hist@example.com",
+      fullName: "Hist Tester",
+      emailConfirmed: true,
+    });
+
     const created = await createOrder(orderPrisma, "sess_hist_1", {
       customerName: "Aarav",
     });
@@ -243,7 +250,8 @@ describe("Phase 14 Backend & Database v2", () => {
     // History listing returns created order
     const listRes = await handleListOrders(
       new Request("http://localhost/api/orders?sessionId=sess_hist_1"),
-      orderPrisma
+      orderPrisma,
+      authHistUser
     );
     const listBody = await listRes.json();
     expect(listRes.status).toBe(200);
@@ -261,7 +269,8 @@ describe("Phase 14 Backend & Database v2", () => {
         }),
       }),
       created.id,
-      orderPrisma
+      orderPrisma,
+      authHistUser
     );
     expect(forbiddenRes.status).toBe(403);
 
@@ -277,7 +286,8 @@ describe("Phase 14 Backend & Database v2", () => {
         }),
       }),
       created.id,
-      orderPrisma
+      orderPrisma,
+      authHistUser
     );
     expect(prepRes.status).toBe(200);
 
@@ -292,7 +302,8 @@ describe("Phase 14 Backend & Database v2", () => {
         }),
       }),
       created.id,
-      orderPrisma
+      orderPrisma,
+      authHistUser
     );
     const cancelBody = await cancelRes.json();
     expect(cancelRes.status).toBe(200);
@@ -313,7 +324,8 @@ describe("Phase 14 Backend & Database v2", () => {
         }),
       }),
       created.id,
-      orderPrisma
+      orderPrisma,
+      authHistUser
     );
     expect(invalidRes.status).toBe(409);
   });

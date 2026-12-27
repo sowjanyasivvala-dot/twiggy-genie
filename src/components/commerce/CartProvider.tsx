@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -48,6 +49,18 @@ export interface PlaceOrderPayload {
   notes?: string;
 }
 
+export interface AddToCartOptions {
+  replaceCart?: boolean;
+  dishName?: string;
+}
+
+export interface CartConflictPrompt {
+  dishId: string;
+  quantity: number;
+  dishName?: string;
+  message: string;
+}
+
 interface CartContextValue {
   sessionId: string;
   cart: CartSummary;
@@ -55,14 +68,26 @@ interface CartContextValue {
   mutatingDishId: string | null;
   submittingOrder: boolean;
   cartError: string | null;
+  cartNotice: string | null;
+  pendingConflict: CartConflictPrompt | null;
   lastOrder: OrderView | null;
   isCartOpen: boolean;
   openCart: () => void;
   closeCart: () => void;
   rotateSession: () => string;
-  addToCart: (dishId: string, quantity?: number) => Promise<boolean>;
-  updateQuantity: (dishId: string, quantity: number) => Promise<boolean>;
-  removeItem: (dishId: string) => Promise<boolean>;
+  addToCart: (
+    dishId: string,
+    quantity?: number,
+    options?: AddToCartOptions
+  ) => Promise<boolean>;
+  resolveConflictAndAdd: () => Promise<boolean>;
+  dismissConflict: () => void;
+  updateQuantity: (
+    dishId: string,
+    quantity: number,
+    dishName?: string
+  ) => Promise<boolean>;
+  removeItem: (dishId: string, dishName?: string) => Promise<boolean>;
   clearCart: () => Promise<boolean>;
   placeOrder: (payload: PlaceOrderPayload) => Promise<OrderView | null>;
   refreshOrderStatus: (orderId: string) => Promise<OrderView | null>;
@@ -70,12 +95,14 @@ interface CartContextValue {
   syncOrder: (order: OrderView) => void;
   dismissLastOrder: () => void;
   clearCartError: () => void;
+  clearCartNotice: () => void;
   getDishQuantity: (dishId: string) => number;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const { user, loadingAuth } = useOptionalAuth();
   const [sessionId, setSessionId] = useState<string>("");
   const [cart, setCart] = useState<CartSummary>(EMPTY_CART);
@@ -83,9 +110,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [mutatingDishId, setMutatingDishId] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState<boolean>(false);
   const [cartError, setCartError] = useState<string | null>(null);
+  const [cartNotice, setCartNotice] = useState<string | null>(null);
+  const [pendingConflict, setPendingConflict] =
+    useState<CartConflictPrompt | null>(null);
   const [lastOrder, setLastOrder] = useState<OrderView | null>(null);
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>("");
+
+  const redirectToLogin = useCallback(() => {
+    const nextPath =
+      typeof window !== "undefined"
+        ? `${window.location.pathname}${window.location.search}`
+        : "/restaurants";
+    const safeNext =
+      nextPath.startsWith("/login") || nextPath.startsWith("/signup")
+        ? "/restaurants"
+        : nextPath;
+    router.push(`/login?next=${encodeURIComponent(safeNext)}`);
+  }, [router]);
 
   useEffect(() => {
     if (loadingAuth) {
@@ -108,6 +150,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (!user) {
+        setSessionId(resolved);
+        setCart({ ...EMPTY_CART, sessionId: resolved });
+        setCartError(null);
+        setPendingConflict(null);
+        setCheckoutIdempotencyKey(createIdempotencyKey());
+        setLoadingCart(false);
+        return;
+      }
+
       setLoadingCart(true);
       try {
         const response = await fetch(
@@ -123,6 +175,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setCheckoutIdempotencyKey(createIdempotencyKey());
         if (response.ok && data.cart) {
           setCart(data.cart);
+          setCartError(null);
+        } else if (response.status === 401) {
+          setCart({ ...EMPTY_CART, sessionId: resolved });
           setCartError(null);
         } else if (data.error) {
           setCartError(data.error);
@@ -145,27 +200,78 @@ export function CartProvider({ children }: { children: ReactNode }) {
     };
   }, [loadingAuth, user]);
 
+  const activeSessionId = sessionId || (user ? formatUserSessionId(user.id) : "");
+
   const addToCart = useCallback(
-    async (dishId: string, quantity = 1): Promise<boolean> => {
-      if (!sessionId) return false;
+    async (
+      dishId: string,
+      quantity = 1,
+      options?: AddToCartOptions
+    ): Promise<boolean> => {
+      if (!user) {
+        setCartError("Please log in to add dishes to your cart.");
+        redirectToLogin();
+        return false;
+      }
+      if (!activeSessionId) return false;
+
       setMutatingDishId(dishId);
       setCartError(null);
+      setCartNotice(null);
+      setPendingConflict(null);
+
       try {
         const response = await fetch("/api/cart", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dishId, quantity, sessionId }),
+          body: JSON.stringify({
+            dishId,
+            quantity,
+            replaceCart: Boolean(options?.replaceCart),
+            sessionId: activeSessionId,
+          }),
         });
         const data = (await response.json()) as {
           cart?: CartSummary;
           error?: string;
+          code?: string;
         };
+
+        if (response.status === 401) {
+          setCartError(data.error ?? "Please log in to manage your cart.");
+          redirectToLogin();
+          return false;
+        }
+
+        if (
+          response.status === 409 &&
+          data.code === "MULTIPLE_RESTAURANTS_NOT_ALLOWED"
+        ) {
+          const conflictMsg =
+            data.error ??
+            "Your cart currently has items from another restaurant.";
+          setPendingConflict({
+            dishId,
+            quantity,
+            dishName: options?.dishName,
+            message: conflictMsg,
+          });
+          setCartError(conflictMsg);
+          return false;
+        }
+
         if (!response.ok || !data.cart) {
           setCartError(data.error ?? "Could not add dish to cart.");
           return false;
         }
+
         setCart(data.cart);
         setCheckoutIdempotencyKey(createIdempotencyKey());
+        setCartNotice(
+          options?.dishName
+            ? `Added ${quantity} × ${options.dishName} to cart.`
+            : `Added ${quantity} item(s) to cart.`
+        );
         return true;
       } catch {
         setCartError("Network error while adding dish to cart.");
@@ -174,30 +280,60 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setMutatingDishId(null);
       }
     },
-    [sessionId]
+    [activeSessionId, redirectToLogin, user]
   );
 
+  const resolveConflictAndAdd = useCallback(async (): Promise<boolean> => {
+    if (!pendingConflict) return false;
+    const { dishId, quantity, dishName } = pendingConflict;
+    return addToCart(dishId, quantity, { replaceCart: true, dishName });
+  }, [addToCart, pendingConflict]);
+
   const updateQuantity = useCallback(
-    async (dishId: string, quantity: number): Promise<boolean> => {
-      if (!sessionId) return false;
+    async (
+      dishId: string,
+      quantity: number,
+      dishName?: string
+    ): Promise<boolean> => {
+      if (!user) {
+        setCartError("Please log in to update your cart.");
+        redirectToLogin();
+        return false;
+      }
+      if (!activeSessionId) return false;
       setMutatingDishId(dishId);
       setCartError(null);
+      setCartNotice(null);
       try {
         const response = await fetch("/api/cart", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dishId, quantity, sessionId }),
+          body: JSON.stringify({ dishId, quantity, sessionId: activeSessionId }),
         });
         const data = (await response.json()) as {
           cart?: CartSummary;
           error?: string;
         };
+        if (response.status === 401) {
+          setCartError(data.error ?? "Please log in to update your cart.");
+          redirectToLogin();
+          return false;
+        }
         if (!response.ok || !data.cart) {
           setCartError(data.error ?? "Could not update cart quantity.");
           return false;
         }
         setCart(data.cart);
         setCheckoutIdempotencyKey(createIdempotencyKey());
+        setCartNotice(
+          quantity === 0
+            ? dishName
+              ? `Removed ${dishName} from cart.`
+              : "Removed item from cart."
+            : dishName
+              ? `Updated ${dishName} quantity to ${quantity}.`
+              : `Updated quantity to ${quantity}.`
+        );
         return true;
       } catch {
         setCartError("Network error while updating cart.");
@@ -206,29 +342,42 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setMutatingDishId(null);
       }
     },
-    [sessionId]
+    [activeSessionId, redirectToLogin, user]
   );
 
   const removeItem = useCallback(
-    async (dishId: string): Promise<boolean> => {
-      if (!sessionId) return false;
+    async (dishId: string, dishName?: string): Promise<boolean> => {
+      if (!user) {
+        setCartError("Please log in to modify your cart.");
+        redirectToLogin();
+        return false;
+      }
+      if (!activeSessionId) return false;
       setMutatingDishId(dishId);
       setCartError(null);
+      setCartNotice(null);
       try {
         const response = await fetch(
-          `/api/cart?dishId=${encodeURIComponent(dishId)}&sessionId=${encodeURIComponent(sessionId)}`,
+          `/api/cart?dishId=${encodeURIComponent(dishId)}&sessionId=${encodeURIComponent(activeSessionId)}`,
           { method: "DELETE" }
         );
         const data = (await response.json()) as {
           cart?: CartSummary;
           error?: string;
         };
+        if (response.status === 401) {
+          redirectToLogin();
+          return false;
+        }
         if (!response.ok || !data.cart) {
           setCartError(data.error ?? "Could not remove dish from cart.");
           return false;
         }
         setCart(data.cart);
         setCheckoutIdempotencyKey(createIdempotencyKey());
+        setCartNotice(
+          dishName ? `Removed ${dishName} from cart.` : "Removed item from cart."
+        );
         return true;
       } catch {
         setCartError("Network error while removing dish.");
@@ -237,16 +386,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setMutatingDishId(null);
       }
     },
-    [sessionId]
+    [activeSessionId, redirectToLogin, user]
   );
 
   const clearCart = useCallback(async (): Promise<boolean> => {
-    if (!sessionId) return false;
+    if (!user) {
+      redirectToLogin();
+      return false;
+    }
+    if (!activeSessionId) return false;
     setMutatingDishId("__all__");
     setCartError(null);
+    setCartNotice(null);
+    setPendingConflict(null);
     try {
       const response = await fetch(
-        `/api/cart?sessionId=${encodeURIComponent(sessionId)}`,
+        `/api/cart?sessionId=${encodeURIComponent(activeSessionId)}`,
         { method: "DELETE" }
       );
       const data = (await response.json()) as {
@@ -259,6 +414,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       setCart(data.cart);
       setCheckoutIdempotencyKey(createIdempotencyKey());
+      setCartNotice("Cleared your cart.");
       return true;
     } catch {
       setCartError("Network error while clearing cart.");
@@ -266,13 +422,19 @@ export function CartProvider({ children }: { children: ReactNode }) {
     } finally {
       setMutatingDishId(null);
     }
-  }, [sessionId]);
+  }, [activeSessionId, redirectToLogin, user]);
 
   const placeOrder = useCallback(
     async (payload: PlaceOrderPayload): Promise<OrderView | null> => {
-      if (!sessionId || submittingOrder) return null;
+      if (!user) {
+        setCartError("Please log in to place an order.");
+        redirectToLogin();
+        return null;
+      }
+      if (!activeSessionId || submittingOrder) return null;
       setSubmittingOrder(true);
       setCartError(null);
+      setCartNotice(null);
       try {
         const idempotencyKey =
           checkoutIdempotencyKey || createIdempotencyKey();
@@ -280,7 +442,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            sessionId,
+            sessionId: activeSessionId,
             idempotencyKey,
             customerName: payload.customerName?.trim() || undefined,
             deliveryAddress: payload.deliveryAddress?.trim() || undefined,
@@ -291,6 +453,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
           order?: OrderView;
           error?: string;
         };
+
+        if (response.status === 401) {
+          setCartError(data.error ?? "Please log in to place an order.");
+          redirectToLogin();
+          return null;
+        }
 
         if (!response.ok) {
           if (response.status === 409 && data.order) {
@@ -303,8 +471,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
         if (data.order) {
           setLastOrder(data.order);
-          setCart({ ...EMPTY_CART, sessionId });
+          setCart({ ...EMPTY_CART, sessionId: activeSessionId });
           setCheckoutIdempotencyKey(createIdempotencyKey());
+          setCartNotice(`Order ${data.order.id} confirmed for ₹${data.order.total}.`);
           return data.order;
         }
         return null;
@@ -315,7 +484,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setSubmittingOrder(false);
       }
     },
-    [sessionId, submittingOrder, checkoutIdempotencyKey]
+    [activeSessionId, checkoutIdempotencyKey, redirectToLogin, submittingOrder, user]
   );
 
   const refreshOrderStatus = useCallback(
@@ -358,27 +527,40 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<CartContextValue>(
     () => ({
-      sessionId,
+      sessionId: activeSessionId,
       cart,
       loadingCart,
       mutatingDishId,
       submittingOrder,
       cartError,
+      cartNotice,
+      pendingConflict,
       lastOrder,
       isCartOpen,
       openCart: () => setIsCartOpen(true),
       closeCart: () => setIsCartOpen(false),
       rotateSession: () => {
-        const nextSession = createClientSessionId();
-        window.localStorage.setItem(SESSION_STORAGE_KEY, nextSession);
+        const nextSession = user
+          ? formatUserSessionId(user.id)
+          : createClientSessionId();
+        if (!user) {
+          window.localStorage.setItem(SESSION_STORAGE_KEY, nextSession);
+        }
         setSessionId(nextSession);
         setCart({ ...EMPTY_CART, sessionId: nextSession });
         setLastOrder(null);
         setCartError(null);
+        setCartNotice(null);
+        setPendingConflict(null);
         setCheckoutIdempotencyKey(createIdempotencyKey());
         return nextSession;
       },
       addToCart,
+      resolveConflictAndAdd,
+      dismissConflict: () => {
+        setPendingConflict(null);
+        setCartError(null);
+      },
       updateQuantity,
       removeItem,
       clearCart,
@@ -392,24 +574,29 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setLastOrder(order);
         setCart((prev) => ({
           ...EMPTY_CART,
-          sessionId: prev.sessionId || sessionId || "default",
+          sessionId: prev.sessionId || activeSessionId || "default",
         }));
         setCartError(null);
       },
       dismissLastOrder: () => setLastOrder(null),
       clearCartError: () => setCartError(null),
+      clearCartNotice: () => setCartNotice(null),
       getDishQuantity,
     }),
     [
-      sessionId,
+      activeSessionId,
       cart,
       loadingCart,
       mutatingDishId,
       submittingOrder,
       cartError,
+      cartNotice,
+      pendingConflict,
       lastOrder,
       isCartOpen,
+      user,
       addToCart,
+      resolveConflictAndAdd,
       updateQuantity,
       removeItem,
       clearCart,

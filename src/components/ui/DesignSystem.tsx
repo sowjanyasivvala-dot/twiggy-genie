@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Loader2, Minus, Plus, Star } from "lucide-react";
 import type { VegType } from "@/generated/prisma/enums";
 import { resolveFoodMedia } from "@/lib/food-media";
@@ -77,33 +77,67 @@ export function RatingBadge({ rating }: { rating: number }) {
   );
 }
 
+function FoodPhotoImage({
+  src,
+  fallbackUrl,
+  alt,
+}: {
+  src: string;
+  fallbackUrl: string;
+  alt: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const activeSrc = failedSrc === src ? fallbackUrl : src;
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={activeSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => {
+        if (activeSrc !== fallbackUrl) {
+          setFailedSrc(src);
+        }
+      }}
+      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+    />
+  );
+}
+
 export function FoodPhoto({
   dishName,
   cuisine,
+  city,
+  restaurantId,
+  dishId,
   className = "",
   children,
 }: {
   dishName?: string;
   cuisine?: string;
+  city?: string;
+  restaurantId?: string;
+  dishId?: string;
   className?: string;
   children?: ReactNode;
 }) {
-  const crop = resolveFoodMedia(dishName, cuisine);
+  const crop = resolveFoodMedia(dishName, cuisine, {
+    dishId,
+    restaurantId,
+    city,
+  });
+
   return (
     <div
       className={`relative overflow-hidden ${className}`}
       style={{ backgroundColor: crop.accentBg }}
     >
-      <div
-        role="img"
-        aria-label={dishName ? `${dishName} photo` : crop.label}
-        className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-        style={{
-          backgroundImage: `url(${crop.imageUrl})`,
-          backgroundPosition: crop.position,
-          backgroundSize: crop.size,
-          backgroundRepeat: "no-repeat",
-        }}
+      <FoodPhotoImage
+        src={crop.imageUrl}
+        fallbackUrl={crop.fallbackUrl}
+        alt={dishName ? `${dishName} photo` : crop.label}
       />
       {children}
     </div>

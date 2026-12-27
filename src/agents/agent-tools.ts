@@ -60,10 +60,21 @@ export interface ToolExecutionContext {
   session: AgentSessionState;
   userMessage: string;
   userId?: string | null;
+  requireAuthForProtectedActions?: boolean;
   confirmOrderFlag?: boolean;
   isDirectMcpCall?: boolean;
   userProfile?: RecommendRequest["profile"];
 }
+
+const AUTH_REQUIRED_TOOLS = new Set<string>([
+  "get_restaurant_menu",
+  "get_cart",
+  "add_to_cart",
+  "update_cart_quantity",
+  "remove_from_cart",
+  "place_order",
+  "get_order_status",
+]);
 
 export interface ToolExecutionOutcome {
   toolName: string;
@@ -296,6 +307,31 @@ export async function executeAgentTool(
     rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
       ? rawArgs
       : {};
+
+  if (
+    ctx.requireAuthForProtectedActions &&
+    !ctx.userId &&
+    AUTH_REQUIRED_TOOLS.has(toolName)
+  ) {
+    const authMessage =
+      "Please log in to view restaurant menus, add items to your cart, or place an order.";
+    return {
+      toolName,
+      detectedIntent: "auth_required",
+      llmPayload: {
+        error: authMessage,
+        code: "AUTH_REQUIRED",
+        instruction:
+          "Inform the user that viewing restaurant menus, managing the cart, or placing an order requires logging in at /login.",
+      },
+      actionResult: {
+        toolName,
+        status: "rejected",
+        message: authMessage,
+      },
+      requiresConfirmation: false,
+    };
+  }
 
   try {
     switch (toolName) {

@@ -5,6 +5,7 @@ import { FloatingGenieWidget } from "@/components/agent/FloatingGenieWidget";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { CartDrawer } from "@/components/commerce/CartDrawer";
 import { CartProvider } from "@/components/commerce/CartProvider";
+import { CartToast } from "@/components/commerce/CartToast";
 import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
 
@@ -28,6 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <Footer />
           <CartDrawer />
+          <CartToast />
           <Suspense fallback={null}>
             <FloatingGenieWidget />
           </Suspense>
