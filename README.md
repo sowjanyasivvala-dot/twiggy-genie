@@ -6,6 +6,14 @@ An AI-powered conversational food ordering platform built for the **India AI Ope
 
 ---
 
+## Website Preview
+
+Live deployed application: [https://twiggy-genie-41uw.vercel.app](https://twiggy-genie-41uw.vercel.app)
+
+![Twiggy Genie Live Homepage](docs/images/homepage.png)
+
+---
+
 ## 1. Project Overview
 
 Twiggy Genie lets diners discover restaurants, inspect menus, enforce strict dietary/allergen/budget constraints, manage carts, and place human-confirmed orders through either a responsive storefront UI or natural-language chat with **Genie**.
