@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   assertResourceOwnership,
+  requireAuthenticatedUser,
   resolveAuthorizedActor,
 } from "@/lib/auth/session-guard";
 import { getPrismaClient } from "@/lib/prisma";
@@ -118,7 +119,8 @@ export async function handleListRestaurants(
 export async function handleGetRestaurantMenu(
   request: Request,
   rawId: string,
-  prismaClient?: RestaurantPrismaClient
+  prismaClient?: RestaurantPrismaClient,
+  getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   const idParsed = RestaurantIdSchema.safeParse(rawId);
   if (!idParsed.success) {
@@ -143,6 +145,11 @@ export async function handleGetRestaurantMenu(
   }
 
   try {
+    await requireAuthenticatedUser(
+      request,
+      getUser ? { getUser } : undefined,
+      "Please log in to view restaurant menus."
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as RestaurantPrismaClient);
     const result = await getRestaurantMenu(
@@ -165,11 +172,10 @@ export async function handleGetCart(
   getUser?: (req: Request) => Promise<AuthenticatedUser | null>
 ): Promise<NextResponse> {
   try {
-    const actor = await resolveAuthorizedActor(
-      request,
-      undefined,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, undefined, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
     const cart = await getCart(prisma, actor.sessionId);
@@ -197,11 +203,10 @@ export async function handleAddToCart(
       );
     }
 
-    const actor = await resolveAuthorizedActor(
-      request,
-      parsed.data.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, parsed.data.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
     await ensureAuthUserProfileIfSupported(prisma, actor.authUser);
@@ -211,6 +216,7 @@ export async function handleAddToCart(
       {
         dishId: parsed.data.dishId,
         quantity: parsed.data.quantity,
+        replaceCart: parsed.data.replaceCart,
       },
       actor.userId
     );
@@ -238,11 +244,10 @@ export async function handleUpdateCart(
       );
     }
 
-    const actor = await resolveAuthorizedActor(
-      request,
-      parsed.data.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, parsed.data.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
     const cart = await updateCartItem(prisma, actor.sessionId, {
@@ -285,11 +290,10 @@ export async function handleDeleteCart(
       );
     }
 
-    const actor = await resolveAuthorizedActor(
-      request,
-      parsed.data.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, parsed.data.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as CartPrismaClient);
     const cart = await removeCartItem(
@@ -328,11 +332,10 @@ export async function handleCreateOrder(
       );
     }
 
-    const actor = await resolveAuthorizedActor(
-      request,
-      parsed.data.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, parsed.data.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     await ensureAuthUserProfileIfSupported(prisma, actor.authUser);
@@ -363,13 +366,18 @@ export async function handleGetOrder(
   }
 
   try {
+    const authUser = await requireAuthenticatedUser(
+      request,
+      getUser ? { getUser } : undefined,
+      "Please log in to view your orders."
+    );
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     const order = await getOrderById(prisma, idParsed.data);
     await assertResourceOwnership(
       request,
       { userId: order.userId, sessionId: order.sessionId },
-      getUser ? { getUser } : undefined
+      { getUser: async () => authUser }
     );
     return NextResponse.json({ order }, { status: 200 });
   } catch (error) {
@@ -388,11 +396,10 @@ export async function handleListOrders(
   const rawParams = searchParamsToRecord(request.url);
 
   try {
-    const actor = await resolveAuthorizedActor(
-      request,
-      rawParams.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, rawParams.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     rawParams.sessionId = actor.sessionId;
 
     const parsed = OrdersQuerySchema.safeParse(rawParams);
@@ -440,11 +447,10 @@ export async function handleTransitionOrderStatus(
       );
     }
 
-    const actor = await resolveAuthorizedActor(
-      request,
-      parsed.data.sessionId,
-      getUser ? { getUser } : undefined
-    );
+    const actor = await resolveAuthorizedActor(request, parsed.data.sessionId, {
+      ...(getUser ? { getUser } : {}),
+      requireAuth: true,
+    });
     const prisma =
       prismaClient ?? (getPrismaClient() as unknown as OrderPrismaClient);
     const order = await transitionOrderStatus(

@@ -16,6 +16,24 @@ export interface AuthorizedActor {
 }
 
 /**
+ * Verifies that the request comes from an authenticated Supabase Auth user.
+ */
+export async function requireAuthenticatedUser(
+  request: Request,
+  options?: {
+    getUser?: (req: Request) => Promise<AuthenticatedUser | null>;
+  },
+  message = "Please log in to view menus, add dishes to your cart, or place an order."
+): Promise<AuthenticatedUser> {
+  const getUserFn = options?.getUser ?? getAuthenticatedUser;
+  const authUser = await getUserFn(request);
+  if (!authUser) {
+    throw new CommerceServiceError(401, "AUTH_REQUIRED", message);
+  }
+  return authUser;
+}
+
+/**
  * Resolves the authoritative sessionId and optional authenticated user ID
  * while blocking cross-user access to `usr_<userId>` sessions.
  */
@@ -24,10 +42,19 @@ export async function resolveAuthorizedActor(
   explicitSessionId?: string,
   options?: {
     getUser?: (req: Request) => Promise<AuthenticatedUser | null>;
+    requireAuth?: boolean;
   }
 ): Promise<AuthorizedActor> {
   const getUserFn = options?.getUser ?? getAuthenticatedUser;
   const authUser = await getUserFn(request);
+
+  if (options?.requireAuth && !authUser) {
+    throw new CommerceServiceError(
+      401,
+      "AUTH_REQUIRED",
+      "Please log in to manage your cart, access menus, or place orders."
+    );
+  }
 
   const requestedSessionOwner = explicitSessionId
     ? extractUserIdFromSessionId(explicitSessionId)

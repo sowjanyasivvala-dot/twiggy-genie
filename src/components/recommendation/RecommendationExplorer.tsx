@@ -296,8 +296,10 @@ export function RecommendationExplorer() {
                         <div className="flex items-start justify-between gap-3.5">
                           <div className="flex min-w-0 items-start gap-3.5">
                             <FoodPhoto
+                              dishId={item.dish.id}
                               dishName={item.dish.name}
                               cuisine={item.restaurant.cuisine}
+                              city={item.restaurant.city}
                               className="h-18 w-20 shrink-0 rounded-xl"
                             />
                             <div className="min-w-0">
@@ -364,9 +366,13 @@ export function RecommendationExplorer() {
                           quantity={qty}
                           busy={isBusy}
                           disabledAdd={!item.restaurant.is_open}
-                          onAdd={() => void addToCart(item.dish.id, 1)}
+                          onAdd={() =>
+                            void addToCart(item.dish.id, 1, {
+                              dishName: item.dish.name,
+                            })
+                          }
                           onChangeQuantity={(n) =>
-                            void updateQuantity(item.dish.id, n)
+                            void updateQuantity(item.dish.id, n, item.dish.name)
                           }
                         />
                       </div>

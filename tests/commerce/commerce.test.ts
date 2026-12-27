@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { AuthenticatedUser } from "@/lib/supabase/server";
 import {
   handleAddToCart,
   handleCreateOrder,
@@ -9,6 +10,14 @@ import {
   handleListRestaurants,
   handleUpdateCart,
 } from "@/services/commerce-handlers";
+
+const TEST_USER: AuthenticatedUser = {
+  id: "user_commerce_1",
+  email: "commerce@example.com",
+  fullName: "Commerce Tester",
+  emailConfirmed: true,
+};
+const authUserFn = async () => TEST_USER;
 import type {
   CartDishRecord,
   CartItemRecord,
@@ -404,15 +413,24 @@ describe("Restaurants & Menu APIs", () => {
     expect(body.filters.cities).toEqual(["Bengaluru", "Mumbai"]);
   });
 
-  it("retrieves restaurant menu for R001 and applies dietary/allergen filters", async () => {
+  it("retrieves restaurant menu for R001 when authenticated and blocks guests with 401", async () => {
     const { restaurantPrisma } = createInMemoryCommerceClients();
+
+    const guestRes = await handleGetRestaurantMenu(
+      new Request("http://localhost/api/restaurants/R001/menu"),
+      "R001",
+      restaurantPrisma,
+      async () => null
+    );
+    expect(guestRes.status).toBe(401);
 
     const response = await handleGetRestaurantMenu(
       new Request(
         "http://localhost/api/restaurants/R001/menu?vegType=veg&excludeAllergens=gluten"
       ),
       "R001",
-      restaurantPrisma
+      restaurantPrisma,
+      authUserFn
     );
     const body = await response.json();
 
@@ -428,7 +446,8 @@ describe("Restaurants & Menu APIs", () => {
     const response = await handleGetRestaurantMenu(
       new Request("http://localhost/api/restaurants/R999/menu"),
       "R999",
-      restaurantPrisma
+      restaurantPrisma,
+      authUserFn
     );
     const body = await response.json();
 
@@ -438,12 +457,20 @@ describe("Restaurants & Menu APIs", () => {
 });
 
 describe("Cart API", () => {
-  it("returns an empty cart summary for a new session", async () => {
+  it("requires authentication and returns an empty cart summary for a new authenticated session", async () => {
     const { cartPrisma } = createInMemoryCommerceClients();
+
+    const unauthRes = await handleGetCart(
+      new Request("http://localhost/api/cart?sessionId=sess_empty"),
+      cartPrisma,
+      async () => null
+    );
+    expect(unauthRes.status).toBe(401);
 
     const response = await handleGetCart(
       new Request("http://localhost/api/cart?sessionId=sess_empty"),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const body = await response.json();
 
@@ -468,7 +495,8 @@ describe("Cart API", () => {
           total: 2,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const addBody = await addRes.json();
 
@@ -490,7 +518,8 @@ describe("Cart API", () => {
           quantity: 1,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const addAgainBody = await addAgainRes.json();
 
@@ -513,7 +542,8 @@ describe("Cart API", () => {
           quantity: 1,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
 
     await handleAddToCart(
@@ -526,7 +556,8 @@ describe("Cart API", () => {
           quantity: 2,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
 
     // PATCH quantity
@@ -540,7 +571,8 @@ describe("Cart API", () => {
           quantity: 3,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const patchBody = await patchRes.json();
     expect(patchRes.status).toBe(200);
@@ -557,7 +589,8 @@ describe("Cart API", () => {
           quantity: 0,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const zeroBody = await zeroRes.json();
     expect(zeroRes.status).toBe(200);
@@ -569,7 +602,8 @@ describe("Cart API", () => {
       new Request("http://localhost/api/cart?sessionId=sess_edit&dishId=D0003", {
         method: "DELETE",
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const delBody = await delRes.json();
     expect(delRes.status).toBe(200);
@@ -590,7 +624,8 @@ describe("Cart API", () => {
           quantity: 1,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     expect(closedRes.status).toBe(409);
 
@@ -604,7 +639,8 @@ describe("Cart API", () => {
           quantity: -2,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     expect(badQtyRes.status).toBe(400);
 
@@ -618,7 +654,8 @@ describe("Cart API", () => {
           quantity: 1.5,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     expect(floatQtyRes.status).toBe(400);
 
@@ -628,15 +665,27 @@ describe("Cart API", () => {
         headers: { "Content-Type": "application/json" },
         body: "{not-json",
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     expect(badJsonRes.status).toBe(400);
   });
 });
 
 describe("Order API", () => {
-  it("rejects order creation when the cart is empty", async () => {
+  it("rejects order creation when unauthenticated or when cart is empty", async () => {
     const { orderPrisma } = createInMemoryCommerceClients();
+
+    const unauthRes = await handleCreateOrder(
+      new Request("http://localhost/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: "sess_no_items" }),
+      }),
+      orderPrisma,
+      async () => null
+    );
+    expect(unauthRes.status).toBe(401);
 
     const res = await handleCreateOrder(
       new Request("http://localhost/api/orders", {
@@ -644,7 +693,8 @@ describe("Order API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: "sess_no_items" }),
       }),
-      orderPrisma
+      orderPrisma,
+      authUserFn
     );
     const body = await res.json();
 
@@ -665,7 +715,8 @@ describe("Order API", () => {
           quantity: 2,
         }),
       }),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
 
     const createRes = await handleCreateOrder(
@@ -683,7 +734,8 @@ describe("Order API", () => {
           total: 1, // ignored
         }),
       }),
-      orderPrisma
+      orderPrisma,
+      authUserFn
     );
     const createBody = await createRes.json();
 
@@ -699,7 +751,8 @@ describe("Order API", () => {
     // Cart should be cleared atomically
     const cartAfter = await handleGetCart(
       new Request("http://localhost/api/cart?sessionId=sess_order"),
-      cartPrisma
+      cartPrisma,
+      authUserFn
     );
     const cartAfterBody = await cartAfter.json();
     expect(cartAfterBody.cart.items).toEqual([]);
@@ -708,7 +761,8 @@ describe("Order API", () => {
     const getRes = await handleGetOrder(
       new Request(`http://localhost/api/orders/${createBody.order.id}`),
       createBody.order.id,
-      orderPrisma
+      orderPrisma,
+      authUserFn
     );
     const getBody = await getRes.json();
     expect(getRes.status).toBe(200);
@@ -725,7 +779,8 @@ describe("Order API", () => {
           idempotencyKey: "idem_checkout_1",
         }),
       }),
-      orderPrisma
+      orderPrisma,
+      authUserFn
     );
     const dupBody = await dupRes.json();
     expect(dupRes.status).toBe(409);
@@ -740,7 +795,8 @@ describe("Order API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: "sess_order" }),
       }),
-      orderPrisma
+      orderPrisma,
+      authUserFn
     );
     expect(secondRes.status).toBe(400);
     expect(store.orders.size).toBe(1);

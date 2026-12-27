@@ -58,6 +58,7 @@ export class AgentUpstreamError extends Error {
 export interface RunAgentDependencies {
   prisma: AgentPrismaClient;
   userId?: string | null;
+  requireAuthForProtectedActions?: boolean;
   geminiClient?: GeminiModelClient;
   memoryStore?: ConversationMemoryStore;
   mcpClient?: TwiggyMcpToolClient;
@@ -150,7 +151,11 @@ function buildConversationContents(
 export async function executeDeterministicFallbackTurn(
   request: AgentChatRequest,
   session: AgentSessionState,
-  prisma: AgentPrismaClient
+  prisma: AgentPrismaClient,
+  authContext?: {
+    userId?: string | null;
+    requireAuthForProtectedActions?: boolean;
+  }
 ) {
   const lower = request.message.toLowerCase();
   const restIdMatch = request.message.match(/\b(R\d{3,})\b/i);
@@ -159,6 +164,8 @@ export async function executeDeterministicFallbackTurn(
     prisma,
     session,
     userMessage: request.message,
+    userId: authContext?.userId,
+    requireAuthForProtectedActions: authContext?.requireAuthForProtectedActions,
     confirmOrderFlag: request.confirmOrder,
     isDirectMcpCall: false,
     userProfile: request.profile,
@@ -428,6 +435,7 @@ export async function runTwiggyAgentTurn(
         getTurnContext: () => ({
           userMessage: request.message,
           userId: deps.userId,
+          requireAuthForProtectedActions: deps.requireAuthForProtectedActions,
           confirmOrderFlag: true,
           isDirectMcpCall: false,
           userProfile: request.profile,
@@ -497,7 +505,11 @@ export async function runTwiggyAgentTurn(
     const fallback = await executeDeterministicFallbackTurn(
       request,
       session,
-      deps.prisma
+      deps.prisma,
+      {
+        userId: deps.userId,
+        requireAuthForProtectedActions: deps.requireAuthForProtectedActions,
+      }
     );
     await saveConversationTurn(fallback);
     return {
@@ -523,6 +535,7 @@ export async function runTwiggyAgentTurn(
       getTurnContext: () => ({
         userMessage: request.message,
         userId: deps.userId,
+        requireAuthForProtectedActions: deps.requireAuthForProtectedActions,
         confirmOrderFlag: request.confirmOrder,
         isDirectMcpCall: false,
         userProfile: request.profile,

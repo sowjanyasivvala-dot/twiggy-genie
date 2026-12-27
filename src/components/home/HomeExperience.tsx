@@ -16,6 +16,7 @@ import {
   Store,
   TrendingUp,
 } from "lucide-react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
 import { useCart } from "@/components/commerce/CartProvider";
 import { RecommendationExplorer } from "@/components/recommendation/RecommendationExplorer";
 import {
@@ -47,6 +48,7 @@ function formatPriceBand(band: number): string {
 
 export function HomeExperience() {
   const router = useRouter();
+  const { user, loadingAuth } = useOptionalAuth();
   const { addToCart, updateQuantity, getDishQuantity, mutatingDishId } =
     useCart();
 
@@ -307,16 +309,25 @@ export function HomeExperience() {
           </div>
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {popularRestaurants.map((restaurant) => (
-              <Link
-                key={restaurant.id}
-                href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
-                className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
-              >
-                <FoodPhoto
-                  cuisine={restaurant.cuisine}
-                  className="aspect-[16/9] w-full"
+            {popularRestaurants.map((restaurant) => {
+              const menuTarget = `/restaurants/${encodeURIComponent(restaurant.id)}`;
+              const menuHref =
+                !loadingAuth && !user
+                  ? `/login?next=${encodeURIComponent(menuTarget)}`
+                  : menuTarget;
+
+              return (
+                <Link
+                  key={restaurant.id}
+                  href={menuHref}
+                  className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
                 >
+                  <FoodPhoto
+                    restaurantId={restaurant.id}
+                    cuisine={restaurant.cuisine}
+                    city={restaurant.city}
+                    className="aspect-[16/9] w-full"
+                  >
                   <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
                   <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-800 shadow-xs">
                     Open &middot; {restaurant.open_hours}
@@ -351,7 +362,8 @@ export function HomeExperience() {
                   </div>
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -392,6 +404,11 @@ export function HomeExperience() {
             {trendingDishes.map((item) => {
               const qty = getDishQuantity(item.dish.id);
               const isBusy = mutatingDishId === item.dish.id;
+              const restTarget = `/restaurants/${encodeURIComponent(item.restaurant.id)}`;
+              const restHref =
+                !loadingAuth && !user
+                  ? `/login?next=${encodeURIComponent(restTarget)}`
+                  : restTarget;
 
               return (
                 <article
@@ -399,8 +416,10 @@ export function HomeExperience() {
                   className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
                 >
                   <FoodPhoto
+                    dishId={item.dish.id}
                     dishName={item.dish.name}
                     cuisine={item.restaurant.cuisine}
+                    city={item.restaurant.city}
                     className="aspect-[16/9] w-full"
                   >
                     <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1 text-[11px] font-bold text-[#231a16] shadow-xs">
@@ -427,7 +446,7 @@ export function HomeExperience() {
                         {item.dish.name}
                       </h3>
                       <Link
-                        href={`/restaurants/${encodeURIComponent(item.restaurant.id)}`}
+                        href={restHref}
                         className="mt-0.5 block text-xs font-medium text-[#7a6d66] hover:text-[#ea4c16] dark:text-[#9e9189]"
                       >
                         {item.restaurant.name} &middot; {item.restaurant.city}
@@ -452,9 +471,13 @@ export function HomeExperience() {
                         quantity={qty}
                         busy={isBusy}
                         disabledAdd={!item.restaurant.is_open}
-                        onAdd={() => void addToCart(item.dish.id, 1)}
+                        onAdd={() =>
+                          void addToCart(item.dish.id, 1, {
+                            dishName: item.dish.name,
+                          })
+                        }
                         onChangeQuantity={(next) =>
-                          void updateQuantity(item.dish.id, next)
+                          void updateQuantity(item.dish.id, next, item.dish.name)
                         }
                       />
                     </div>

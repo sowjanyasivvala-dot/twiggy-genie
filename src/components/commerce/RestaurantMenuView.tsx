@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import {
   Clock,
   Flame,
+  Lock,
+  LogIn,
   MapPin,
   Search,
   Sparkles,
@@ -12,6 +14,7 @@ import {
   AlertCircle,
   Utensils,
 } from "lucide-react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
 import { useCart } from "@/components/commerce/CartProvider";
 import {
   FoodPhoto,
@@ -49,6 +52,7 @@ function classifyDishCourse(dish: MenuDish): string {
 }
 
 export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
+  const { user, loadingAuth } = useOptionalAuth();
   const { addToCart, updateQuantity, getDishQuantity, mutatingDishId } =
     useCart();
 
@@ -62,6 +66,10 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
   const [activeCourse, setActiveCourse] = useState<string>("All");
 
   useEffect(() => {
+    if (loadingAuth || !user) {
+      return;
+    }
+
     let cancelled = false;
 
     async function loadMenu() {
@@ -105,7 +113,39 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [restaurantId, vegFilter, jainOnly, search]);
+  }, [restaurantId, vegFilter, jainOnly, search, loadingAuth, user]);
+
+  if (!loadingAuth && !user) {
+    const loginHref = `/login?next=${encodeURIComponent(
+      `/restaurants/${encodeURIComponent(restaurantId)}`
+    )}`;
+    return (
+      <div className="space-y-6">
+        <Link href="/restaurants" className={uiClasses.secondaryBtn}>
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to all restaurants
+        </Link>
+        <section className={`p-8 text-center ${uiClasses.cardSurface}`}>
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff2ea] text-[#ea4c16] dark:bg-[#2c1a12]">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+            Login required to view menu
+          </h1>
+          <p className="mt-2 text-sm text-[#6f6159] dark:text-[#a6988f]">
+            Please sign in to explore dishes, customize quantities, and place an
+            order.
+          </p>
+          <div className="mt-5 flex justify-center">
+            <Link href={loginHref} className={uiClasses.primaryBtn}>
+              <LogIn className="h-4 w-4" />
+              Log In to View Menu
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   const courses = menuData
     ? [
@@ -145,7 +185,9 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
         <div className={`overflow-hidden ${uiClasses.cardSurface}`}>
           {/* Cover image banner */}
           <FoodPhoto
+            restaurantId={menuData.restaurant.id}
             cuisine={menuData.restaurant.cuisine}
+            city={menuData.restaurant.city}
             className="h-44 w-full sm:h-56"
           >
             <div className="absolute inset-0 bg-gradient-to-t from-[#231a16]/85 via-[#231a16]/30 to-transparent" />
@@ -316,8 +358,10 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3">
                         <FoodPhoto
+                          dishId={dish.id}
                           dishName={dish.name}
                           cuisine={menuData.restaurant.cuisine}
+                          city={menuData.restaurant.city}
                           className="h-20 w-20 shrink-0 rounded-xl"
                         />
 
@@ -376,8 +420,12 @@ export function RestaurantMenuView({ restaurantId }: { restaurantId: string }) {
                       busy={isBusy}
                       disabledAdd={!menuData.restaurant.is_open}
                       disabledLabel="Closed"
-                      onAdd={() => void addToCart(dish.id, 1)}
-                      onChangeQuantity={(n) => void updateQuantity(dish.id, n)}
+                      onAdd={() =>
+                        void addToCart(dish.id, 1, { dishName: dish.name })
+                      }
+                      onChangeQuantity={(n) =>
+                        void updateQuantity(dish.id, n, dish.name)
+                      }
                     />
                   </div>
                 </article>

@@ -16,6 +16,33 @@ import { resolveFoodMedia } from "@/lib/food-media";
 
 const pushMock = vi.fn();
 
+const mockAuthState = {
+  user: {
+    id: "user_frontend_1",
+    email: "frontend@example.com",
+    fullName: "Frontend Diner",
+    emailConfirmed: true,
+  } as {
+    id: string;
+    email: string;
+    fullName: string | null;
+    emailConfirmed: boolean;
+  } | null,
+  profile: null,
+  loadingAuth: false,
+  authConfigured: true,
+  sessionExpiredNotice: null,
+  refreshProfile: vi.fn(async () => null),
+  setProfile: vi.fn(),
+  signOut: vi.fn(async () => {}),
+  clearSessionExpiredNotice: vi.fn(),
+};
+
+vi.mock("@/components/auth/AuthProvider", () => ({
+  useOptionalAuth: () => mockAuthState,
+  useAuth: () => mockAuthState,
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
   usePathname: () => "/",
@@ -118,8 +145,14 @@ function makePopulatedCart(qty = 1, sessionId = "web_test_1") {
 }
 
 beforeEach(() => {
-  window.localStorage.clear();
-  window.localStorage.setItem("twiggy_genie_cart_session_v1", "web_test_1");
+    mockAuthState.user = {
+      id: "user_frontend_1",
+      email: "frontend@example.com",
+      fullName: "Frontend Diner",
+      emailConfirmed: true,
+    };
+    window.localStorage.clear();
+    window.localStorage.setItem("twiggy_genie_cart_session_v1", "web_test_1");
   pushMock.mockReset();
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -475,10 +508,10 @@ describe("Phase 8 Frontend UI", () => {
 
   it("toggles the floating AI Genie quick-chat panel and maps cuisine food photography", async () => {
     expect(resolveFoodMedia("Hyderabadi Veg Biryani").imageUrl).toContain(
-      "cuisine-grid-1"
+      "/images/catalog/"
     );
     expect(resolveFoodMedia("Gulab Jamun", "Desserts").imageUrl).toContain(
-      "cuisine-grid-2"
+      "/images/catalog/"
     );
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

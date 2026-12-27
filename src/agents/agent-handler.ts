@@ -113,6 +113,7 @@ export async function handleAgentChat(
       {
         prisma,
         userId: resolvedUserId,
+        requireAuthForProtectedActions: !deps.prisma,
         geminiClient: deps.geminiClient,
         memoryStore: deps.memoryStore,
       }

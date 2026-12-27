@@ -110,6 +110,7 @@ export const AddToCartSchema = z.object({
     .max(MAX_ITEM_QUANTITY, `Maximum quantity per dish is ${MAX_ITEM_QUANTITY}.`)
     .optional()
     .default(1),
+  replaceCart: z.boolean().optional().default(false),
   sessionId: SessionIdSchema.optional(),
 });
 

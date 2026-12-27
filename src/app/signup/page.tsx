@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import {
   AlertCircle,
@@ -16,7 +17,22 @@ import { uiClasses } from "@/components/ui/DesignSystem";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { SignUpSchema } from "@/schemas/auth";
 
+function sanitizeNextPath(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
+    return "/profile?verified=1";
+  }
+  return raw;
+}
+
 function SignUpFormInner() {
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const verifiedNext = sanitizeNextPath(rawNext);
+  const loginHref =
+    rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+      ? `/login?next=${encodeURIComponent(rawNext)}`
+      : "/login";
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -66,7 +82,7 @@ function SignUpFormInner() {
             full_name: parsed.data.fullName,
           },
           emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(
-            "/profile?verified=1"
+            verifiedNext
           )}`,
         },
       });
@@ -108,7 +124,7 @@ function SignUpFormInner() {
         email: verificationSentTo,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(
-            "/profile?verified=1"
+            verifiedNext
           )}`,
         },
       });
@@ -130,7 +146,7 @@ function SignUpFormInner() {
         <p>
           Already have an account?{" "}
           <Link
-            href="/login"
+            href={loginHref}
             className="font-bold text-[#ea4c16] hover:underline"
           >
             Log in here
@@ -179,7 +195,7 @@ function SignUpFormInner() {
               )}
               Resend Verification Email
             </button>
-            <Link href="/login" className={`flex-1 ${uiClasses.primaryBtn}`}>
+            <Link href={loginHref} className={`flex-1 ${uiClasses.primaryBtn}`}>
               Go to Login
             </Link>
           </div>

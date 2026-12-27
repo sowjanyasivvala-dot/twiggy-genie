@@ -215,13 +215,24 @@ export async function getCart(
   return buildCartSummary(sessionId, cart);
 }
 
+function isUniqueConstraintViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
 /**
  * Adds a dish to the cart after verifying dish existence and restaurant open status.
  */
 export async function addToCart(
   prisma: CartPrismaClient,
   sessionId: string,
-  input: Omit<AddToCartInput, "sessionId">,
+  input: Omit<AddToCartInput, "sessionId" | "replaceCart"> & {
+    replaceCart?: boolean;
+  },
   userId?: string | null
 ): Promise<CartSummary> {
   const dish = await prisma.dish.findUnique({
@@ -247,6 +258,14 @@ export async function addToCart(
     );
   }
 
+  if (!Number.isInteger(dish.price) || dish.price <= 0) {
+    throw new CommerceServiceError(
+      409,
+      "INVALID_DISH_PRICE",
+      `Dish "${dish.name}" currently has an unavailable price.`
+    );
+  }
+
   if (!dish.restaurant.is_open) {
     throw new CommerceServiceError(
       409,
@@ -255,13 +274,25 @@ export async function addToCart(
     );
   }
 
-  const cart = await prisma.cart.upsert({
-    where: { session_id: sessionId },
-    create: userId
-      ? { session_id: sessionId, user_id: userId }
-      : { session_id: sessionId },
-    update: userId ? { user_id: userId } : {},
-  });
+  let cart: { id: string; session_id: string };
+  try {
+    cart = await prisma.cart.upsert({
+      where: { session_id: sessionId },
+      create: userId
+        ? { session_id: sessionId, user_id: userId }
+        : { session_id: sessionId },
+      update: userId ? { user_id: userId } : {},
+    });
+  } catch (error) {
+    if (!isUniqueConstraintViolation(error)) {
+      throw error;
+    }
+    const existingCart = await prisma.cart.findUnique({
+      where: { session_id: sessionId },
+    });
+    if (!existingCart) throw error;
+    cart = existingCart;
+  }
 
   const populatedCart = await prisma.cart.findUnique({
     where: { session_id: sessionId },
@@ -273,13 +304,19 @@ export async function addToCart(
     return existingRestId !== dish.restaurant.id;
   });
   if (conflictingItem) {
-    const existingName =
-      conflictingItem.dish.restaurant?.name ?? "another restaurant";
-    throw new CommerceServiceError(
-      409,
-      "MULTIPLE_RESTAURANTS_NOT_ALLOWED",
-      `Your cart already contains items from ${existingName}. Clear your cart or complete checkout before ordering from ${dish.restaurant.name}.`
-    );
+    if (input.replaceCart) {
+      await prisma.cartItem.deleteMany({
+        where: { cart_id: cart.id },
+      });
+    } else {
+      const existingName =
+        conflictingItem.dish.restaurant?.name ?? "another restaurant";
+      throw new CommerceServiceError(
+        409,
+        "MULTIPLE_RESTAURANTS_NOT_ALLOWED",
+        `Your cart already contains items from ${existingName}. Clear your cart or complete checkout before ordering from ${dish.restaurant.name}.`
+      );
+    }
   }
 
   const existingItem = await prisma.cartItem.findUnique({
@@ -300,22 +337,51 @@ export async function addToCart(
     );
   }
 
-  await prisma.cartItem.upsert({
-    where: {
-      cart_id_dish_id: {
+  try {
+    await prisma.cartItem.upsert({
+      where: {
+        cart_id_dish_id: {
+          cart_id: cart.id,
+          dish_id: dish.id,
+        },
+      },
+      create: {
         cart_id: cart.id,
         dish_id: dish.id,
+        quantity: nextQuantity,
       },
-    },
-    create: {
-      cart_id: cart.id,
-      dish_id: dish.id,
-      quantity: nextQuantity,
-    },
-    update: {
-      quantity: nextQuantity,
-    },
-  });
+      update: {
+        quantity: nextQuantity,
+      },
+    });
+  } catch (error) {
+    if (!isUniqueConstraintViolation(error)) {
+      throw error;
+    }
+    const racedItem = await prisma.cartItem.findUnique({
+      where: {
+        cart_id_dish_id: {
+          cart_id: cart.id,
+          dish_id: dish.id,
+        },
+      },
+    });
+    const combinedQty = Math.min(
+      MAX_ITEM_QUANTITY,
+      (racedItem?.quantity ?? 0) + input.quantity
+    );
+    await prisma.cartItem.update({
+      where: {
+        cart_id_dish_id: {
+          cart_id: cart.id,
+          dish_id: dish.id,
+        },
+      },
+      data: {
+        quantity: combinedQty,
+      },
+    });
+  }
 
   return getCart(prisma, sessionId);
 }

@@ -1,16 +1,16 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Twiggy Genie End-to-End Flow", () => {
-  test("homepage, restaurant discovery, menu, cart persistence, order confirmation, and tracking", async ({
+  test("guests browse restaurants and city images cleanly while menu, cart, and orders enforce authentication", async ({
     page,
+    request,
   }) => {
-    // Isolate browser session per E2E run
     const sessionId = `e2e_${Date.now()}`;
     await page.addInitScript((sid) => {
       window.localStorage.setItem("twiggy_genie_cart_session_v1", sid);
     }, sessionId);
 
-    // 1. Homepage loading
+    // 1. Homepage loading & verified images
     await page.goto("/");
     await expect(
       page.getByRole("heading", { name: /Your cravings\. Your rules\./i })
@@ -19,7 +19,7 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     await expect(page.getByText("Popular Open Restaurants")).toBeVisible();
     await expect(page.getByText("Trending Dishes")).toBeVisible();
 
-    // 2. Navigate to Restaurants discovery and search
+    // 2. Navigate to Restaurants discovery and verify guest browsing + city filters
     await page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Restaurants" })
@@ -29,81 +29,69 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
       page.getByRole("heading", { name: /Restaurants & Menus/i })
     ).toBeVisible();
 
+    // Verify all 6 city options exist and city restaurant images load cleanly without broken elements
+    const citySelect = page.getByLabel("Filter by city");
+    for (const city of ["Hyderabad", "Bengaluru", "Mumbai", "Pune", "Chennai", "Delhi"]) {
+      await citySelect.selectOption(city);
+      await expect(page.locator("article").getByText(city).first()).toBeVisible();
+      const firstImg = page.locator("article img").first();
+      await firstImg.scrollIntoViewIfNeeded();
+      await expect
+        .poll(async () =>
+          page.evaluate(() => {
+            const imgs = Array.from(document.querySelectorAll<HTMLImageElement>("article img"));
+            return imgs.map((img) => {
+              img.scrollIntoView();
+              return { src: img.getAttribute("src"), complete: img.complete, naturalWidth: img.naturalWidth };
+            });
+          })
+        )
+        .not.toContainEqual(expect.objectContaining({ naturalWidth: 0 }));
+    }
+    await citySelect.selectOption("");
+
     const searchBox = page.getByPlaceholder(
       /Search restaurants by name, cuisine, or city/i
     );
     await searchBox.fill("Chaat Hub 1");
     await expect(page.getByText("Chaat Hub 1")).toBeVisible();
 
-    // 3. Navigate to R001 menu
+    // Verify no broken <img> tags rendered on /restaurants
+    await expect
+      .poll(async () =>
+        page.evaluate(() =>
+          Array.from(document.querySelectorAll<HTMLImageElement>("img")).filter(
+            (img) => !img.complete || img.naturalWidth === 0
+          ).length
+        )
+      )
+      .toBe(0);
+
+    // 3. Guest clicking View Menu redirects cleanly to /login?next=/restaurants/R001
     await page.getByRole("link", { name: "View Menu" }).first().click();
-    await expect(page).toHaveURL(/\/restaurants\/R001/);
+    await expect(page).toHaveURL(/\/login\?next=%2Frestaurants%2FR001/);
+
+    // Signup link from login preserves the return URL back to R001
     await expect(
-      page.getByRole("heading", { name: "Chaat Hub 1" })
-    ).toBeVisible();
+      page.getByRole("link", { name: /Create an account/i })
+    ).toHaveAttribute("href", "/signup?next=%2Frestaurants%2FR001");
 
-    // 4. Dish search & Add to cart
-    const dishSearch = page.getByPlaceholder(/Search dishes in this menu/i);
-    await dishSearch.fill("Mysore Masala Dosa");
-    const dosaCard = page
-      .locator("article")
-      .filter({
-        has: page.getByRole("heading", {
-          name: "Mysore Masala Dosa",
-          exact: true,
-        }),
-      })
-      .first();
-    await expect(dosaCard).toBeVisible();
+    // 4. Backend auth checks reject unauthenticated menu, cart, and order access
+    const unauthMenu = await request.get("/api/restaurants/R001/menu");
+    expect(unauthMenu.status()).toBe(401);
 
-    await dosaCard.getByRole("button", { name: "Add to Cart" }).click();
-    await expect(
-      dosaCard.getByLabel("Increase Mysore Masala Dosa")
-    ).toBeVisible();
+    const unauthCart = await request.post("/api/cart", {
+      data: { dishId: "D0001", quantity: 1 },
+    });
+    expect(unauthCart.status()).toBe(401);
 
-    // 5. Quantity update (+1 -> qty 2)
-    await dosaCard.getByLabel("Increase Mysore Masala Dosa").click();
-    await expect(
-      page.getByRole("complementary", { name: /Shopping cart/i }).getByText("₹686").first()
-    ).toBeVisible();
-
-    // 6. Cart persistence across browser reload
-    await page.reload();
-    await expect(
-      page.getByRole("complementary", { name: /Shopping cart/i }).getByText("₹686").first()
-    ).toBeVisible();
-
-    // 7. Add a second dish, then remove it from CartPanel
-    await dishSearch.fill("Idli Sambar");
-    const idliCard = page
-      .locator("article")
-      .filter({
-        has: page.getByRole("heading", { name: "Idli Sambar", exact: true }),
-      })
-      .first();
-    await expect(idliCard).toBeVisible();
-    await idliCard.getByRole("button", { name: "Add to Cart" }).click();
-    await expect(page.getByLabel("Remove Idli Sambar")).toBeVisible();
-    await page.getByLabel("Remove Idli Sambar").click();
-    await expect(page.getByLabel("Remove Idli Sambar")).toBeHidden();
-
-    // 8. Place order and verify Order Tracking page
-    await page.getByLabel("Your Name (optional)").fill("E2E Tester");
-    await page
-      .getByLabel("Delivery Address (optional)")
-      .fill("Indiranagar, Bengaluru");
-    await page.getByRole("button", { name: /Place Order · ₹686/i }).click();
-
-    await expect(page.getByText("Order Confirmed")).toBeVisible();
-    await page.getByRole("link", { name: "Track Order" }).click();
-    await expect(page).toHaveURL(/\/orders\/ORD-/);
-    await expect(page.getByText("Order Status Timeline")).toBeVisible();
-    await expect(
-      page.getByText(/no real payment was charged/i)
-    ).toBeVisible();
+    const unauthOrder = await request.post("/api/orders", {
+      data: {},
+    });
+    expect(unauthOrder.status()).toBe(401);
   });
 
-  test("responsive mobile layout supports homepage, menu, cart drawer, floating Genie, and AI chat", async ({
+  test("responsive mobile layout supports homepage, login redirect from menu, cart drawer, floating Genie, and AI chat", async ({
     page,
   }) => {
     const sessionId = `e2e_mobile_${Date.now()}`;
@@ -111,32 +99,17 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
       window.localStorage.setItem("twiggy_genie_cart_session_v1", sid);
     }, sessionId);
 
-    const shotDir = process.env.PLAYWRIGHT_SHOT_DIR;
-    async function maybeShot(name: string) {
-      if (!shotDir) return;
-      await page.screenshot({
-        path: `${shotDir}/${name}`,
-        fullPage: false,
-      });
-    }
-
-    // Desktop screenshots first (1280x800)
+    // Desktop check
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
     await expect(page.getByText("Popular Open Restaurants")).toBeVisible();
-    await maybeShot("phase13-desktop-home.png");
-
-    await page.goto("/restaurants/R001");
-    await expect(page.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
-    await maybeShot("phase13-desktop-menu.png");
 
     await page.goto("/assistant");
     await expect(page.getByRole("heading", { name: "AI Food Assistant" })).toBeVisible();
-    await maybeShot("phase13-desktop-assistant.png");
 
     await page.goto("/cart");
     await expect(page.getByRole("heading", { name: "Your Shopping Cart" })).toBeVisible();
-    await maybeShot("phase13-desktop-cart.png");
+    await expect(page.getByText("Sign in to view your cart")).toBeVisible();
 
     // Mobile viewport verification (390x844)
     await page.setViewportSize({ width: 390, height: 844 });
@@ -146,21 +119,17 @@ test.describe("Twiggy Genie End-to-End Flow", () => {
     ).toBeVisible();
     await expect(page.getByLabel("Toggle mobile menu")).toBeVisible();
     await expect(page.getByRole("button", { name: "Open AI Genie assistant" })).toBeVisible();
-    await maybeShot("phase13-mobile-home.png");
 
     await page.goto("/restaurants/R001");
-    await expect(page.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
-    await maybeShot("phase13-mobile-menu.png");
+    await expect(page).toHaveURL(/\/login\?next=%2Frestaurants%2FR001/);
 
     await page.getByRole("button", { name: "Open cart" }).click();
     await expect(page.getByRole("dialog", { name: "Shopping cart drawer" })).toBeVisible();
-    await maybeShot("phase13-mobile-cart-drawer.png");
     await page.getByRole("button", { name: "Close cart drawer" }).click();
 
     await page.goto("/assistant");
     await expect(page.getByRole("heading", { name: "AI Food Assistant" })).toBeVisible();
     await expect(page.getByRole("button", { name: "History" })).toBeVisible();
-    await maybeShot("phase13-mobile-assistant.png");
   });
 
   test("AI assistant conversation history persists across browser refresh and supports delete", async ({

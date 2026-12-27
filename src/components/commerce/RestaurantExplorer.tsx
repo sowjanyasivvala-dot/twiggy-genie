@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AlertCircle, MapPin, Search, Store } from "lucide-react";
+import { AlertCircle, Lock, MapPin, Search, Store } from "lucide-react";
+import { useOptionalAuth } from "@/components/auth/AuthProvider";
 import {
   FoodPhoto,
   RatingBadge,
@@ -25,6 +26,7 @@ export function RestaurantExplorer({
   initialCuisine = "",
   initialSearch = "",
 }: RestaurantExplorerProps) {
+  const { user, loadingAuth } = useOptionalAuth();
   const [city, setCity] = useState(initialCity);
   const [cuisine, setCuisine] = useState(initialCuisine);
   const [search, setSearch] = useState(initialSearch);
@@ -194,64 +196,77 @@ export function RestaurantExplorer({
         listData && (
           <>
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {listData.restaurants.map((restaurant) => (
-                <article
-                  key={restaurant.id}
-                  className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
-                >
-                  <FoodPhoto
-                    cuisine={restaurant.cuisine}
-                    className="aspect-[16/9] w-full"
+              {listData.restaurants.map((restaurant) => {
+                const menuTarget = `/restaurants/${encodeURIComponent(restaurant.id)}`;
+                const menuHref =
+                  !loadingAuth && !user
+                    ? `/login?next=${encodeURIComponent(menuTarget)}`
+                    : menuTarget;
+
+                return (
+                  <article
+                    key={restaurant.id}
+                    className={`group flex flex-col overflow-hidden ${uiClasses.cardInteractive}`}
                   >
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
-                    <span
-                      className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold shadow-xs ${
-                        restaurant.is_open
-                          ? "bg-white/95 text-emerald-800"
-                          : "bg-rose-600/95 text-white"
-                      }`}
+                    <FoodPhoto
+                      restaurantId={restaurant.id}
+                      cuisine={restaurant.cuisine}
+                      city={restaurant.city}
+                      className="aspect-[16/9] w-full"
                     >
-                      {restaurant.is_open ? "Open" : "Closed"}
-                    </span>
-                    <span className="absolute bottom-3 left-3 rounded-lg bg-[#231a16]/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs">
-                      {restaurant.cuisine} &middot;{" "}
-                      {formatPriceBand(restaurant.price_band)}
-                    </span>
-                  </FoodPhoto>
-
-                  <div className="flex flex-1 flex-col justify-between p-5">
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <h2 className="text-base font-extrabold tracking-tight text-[#231a16] dark:text-[#faf5ef]">
-                          {restaurant.name}
-                        </h2>
-                        <RatingBadge rating={restaurant.rating} />
-                      </div>
-
-                      <p className="mt-1.5 line-clamp-2 text-xs font-medium leading-relaxed text-[#6f6159] dark:text-[#a6988f]">
-                        {restaurant.description}
-                      </p>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-[#f2eae1] pt-3.5 dark:border-[#2e2621]">
-                      <div className="flex items-center gap-2 text-xs font-medium text-[#7a6d66] dark:text-[#a6988f]">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="h-3.5 w-3.5 text-[#ea4c16]" />
-                          {restaurant.city}
-                        </span>
-                        <span>&middot; {restaurant.dishCount} dishes</span>
-                      </div>
-
-                      <Link
-                        href={`/restaurants/${encodeURIComponent(restaurant.id)}`}
-                        className="rounded-xl bg-[#ea4c16] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#c93809]"
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
+                      <span
+                        className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-bold shadow-xs ${
+                          restaurant.is_open
+                            ? "bg-white/95 text-emerald-800"
+                            : "bg-rose-600/95 text-white"
+                        }`}
                       >
-                        View Menu
-                      </Link>
+                        {restaurant.is_open ? "Open" : "Closed"}
+                      </span>
+                      <span className="absolute bottom-3 left-3 rounded-lg bg-[#231a16]/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs">
+                        {restaurant.cuisine} &middot;{" "}
+                        {formatPriceBand(restaurant.price_band)}
+                      </span>
+                    </FoodPhoto>
+
+                    <div className="flex flex-1 flex-col justify-between p-5">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h2 className="text-base font-extrabold tracking-tight text-[#231a16] dark:text-[#faf5ef]">
+                            {restaurant.name}
+                          </h2>
+                          <RatingBadge rating={restaurant.rating} />
+                        </div>
+
+                        <p className="mt-1.5 line-clamp-2 text-xs font-medium leading-relaxed text-[#6f6159] dark:text-[#a6988f]">
+                          {restaurant.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t border-[#f2eae1] pt-3.5 dark:border-[#2e2621]">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[#7a6d66] dark:text-[#a6988f]">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 text-[#ea4c16]" />
+                            {restaurant.city}
+                          </span>
+                          <span>&middot; {restaurant.dishCount} dishes</span>
+                        </div>
+
+                        <Link
+                          href={menuHref}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#ea4c16] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#c93809]"
+                        >
+                          {!loadingAuth && !user && (
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          View Menu
+                        </Link>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
 
             {listData.pagination.totalPages > 1 && (

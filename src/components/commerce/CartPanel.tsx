@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Lock,
+  LogIn,
   Minus,
   Plus,
   RefreshCw,
@@ -18,7 +20,7 @@ import { useCart } from "@/components/commerce/CartProvider";
 import { FoodPhoto, uiClasses } from "@/components/ui/DesignSystem";
 
 export function CartPanel() {
-  const { profile } = useOptionalAuth();
+  const { user, profile, loadingAuth } = useOptionalAuth();
   const {
     cart,
     loadingCart,
@@ -194,6 +196,30 @@ export function CartPanel() {
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#ea4c16]" />
           Loading cart...
         </div>
+      ) : !loadingAuth && !user ? (
+        !lastOrder && (
+          <div className="py-10 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff2ea] text-[#ea4c16] dark:bg-[#2c1a12]">
+              <Lock className="h-5 w-5" />
+            </span>
+            <p className="mt-3 text-sm font-extrabold text-[#231a16] dark:text-[#faf5ef]">
+              Sign in to view your cart
+            </p>
+            <p className="mx-auto mt-1 max-w-[250px] text-xs font-medium text-[#7a6d66] dark:text-[#9e9189]">
+              Only authenticated users can add dishes to their cart and place
+              orders.
+            </p>
+            <div className="mt-4 flex justify-center">
+              <Link
+                href="/login?next=/cart"
+                className={uiClasses.primaryBtn}
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Log In to Order
+              </Link>
+            </div>
+          </div>
+        )
       ) : cart.items.length === 0 ? (
         !lastOrder && (
           <div className="py-10 text-center">
@@ -219,7 +245,9 @@ export function CartPanel() {
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex min-w-0 items-start gap-2.5">
                       <FoodPhoto
+                        dishId={item.dishId}
                         dishName={item.dish.name}
+                        city={item.restaurant.city}
                         className="h-12 w-12 shrink-0 rounded-xl"
                       />
                       <div className="min-w-0">
@@ -235,7 +263,7 @@ export function CartPanel() {
                       type="button"
                       aria-label={`Remove ${item.dish.name}`}
                       disabled={isBusy || submittingOrder}
-                      onClick={() => void removeItem(item.dishId)}
+                      onClick={() => void removeItem(item.dishId, item.dish.name)}
                       className="rounded-lg p-1 text-[#8b7e76] transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -249,7 +277,11 @@ export function CartPanel() {
                         aria-label={`Decrease quantity of ${item.dish.name}`}
                         disabled={isBusy || submittingOrder}
                         onClick={() =>
-                          void updateQuantity(item.dishId, item.quantity - 1)
+                          void updateQuantity(
+                            item.dishId,
+                            item.quantity - 1,
+                            item.dish.name
+                          )
                         }
                         className="px-2.5 py-1 text-[#c93809] hover:bg-[#ffe5d6] disabled:opacity-40 dark:text-[#ff9c73]"
                       >
@@ -267,7 +299,11 @@ export function CartPanel() {
                         aria-label={`Increase quantity of ${item.dish.name}`}
                         disabled={isBusy || submittingOrder}
                         onClick={() =>
-                          void updateQuantity(item.dishId, item.quantity + 1)
+                          void updateQuantity(
+                            item.dishId,
+                            item.quantity + 1,
+                            item.dish.name
+                          )
                         }
                         className="px-2.5 py-1 text-[#c93809] hover:bg-[#ffe5d6] disabled:opacity-40 dark:text-[#ff9c73]"
                       >

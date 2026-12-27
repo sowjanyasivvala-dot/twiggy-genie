@@ -263,6 +263,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
             >
               <div className="flex items-center gap-3">
                 <FoodPhoto
+                  dishId={item.dishId}
                   dishName={item.dishName}
                   className="h-12 w-12 shrink-0 rounded-xl"
                 />

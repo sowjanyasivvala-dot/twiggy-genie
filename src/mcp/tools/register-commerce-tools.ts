@@ -25,6 +25,7 @@ import type { RecommendRequest } from "@/schemas/recommendation";
 export interface McpTurnContext {
   userMessage: string;
   userId?: string | null;
+  requireAuthForProtectedActions?: boolean;
   confirmOrderFlag?: boolean;
   isDirectMcpCall: boolean;
   userProfile?: RecommendRequest["profile"];
@@ -155,6 +156,8 @@ export function registerTwiggyCommerceTools(
             session,
             userMessage: turnContext.userMessage,
             userId: turnContext.userId,
+            requireAuthForProtectedActions:
+              turnContext.requireAuthForProtectedActions,
             confirmOrderFlag: turnContext.confirmOrderFlag,
             isDirectMcpCall: turnContext.isDirectMcpCall,
             userProfile: turnContext.userProfile,
